@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { type BrowserWindow, dialog, ipcMain } from 'electron';
 import { IPC } from './channels.js';
 import path from 'path';
 

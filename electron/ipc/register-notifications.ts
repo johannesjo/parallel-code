@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, Notification } from 'electron';
+import { type BrowserWindow, ipcMain, Notification } from 'electron';
 import { IPC } from './channels.js';
 import { assertString, assertStringArray } from './validate.js';
 import { errMessage, debug as logDebug, warn as logWarn } from '../log.js';

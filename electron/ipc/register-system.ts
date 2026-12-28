@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, type BrowserWindow, ipcMain } from 'electron';
 import { IPC } from './channels.js';
 import { getResourceSnapshot } from './resources.js';
 import { commitTimesUnsupported } from './commit-times.js';

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, type BrowserWindow, dialog, ipcMain } from 'electron';
 import crypto from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -18,23 +18,18 @@ import { linkChatSession } from '../chat/peer-sessions.js';
 import { askSideQuestion, runChatAction } from '../chat/actions.js';
 import { isChatPermissionMode } from '../shared/agent-chat-types.js';
 import {
-  buildDockerImage,
   buildPtySpawnEnv,
   countRunningAgents,
-  dockerImageExists,
   getAgentMeta,
   handoffClaudeTerminal,
   handoffCodexTerminal,
-  isDockerAvailable,
   killAgent,
   killAllAgents,
   listBusyShellIds,
   listRunningAgentIds,
   notifyAgentListChanged,
   pauseAgent,
-  projectImageTag,
   resizeAgent,
-  resolveProjectDockerfile,
   resumeAgent,
   spawnAgent,
   validateCommand,
@@ -45,9 +40,8 @@ import { readTaskFile } from '../remote/task-file.js';
 import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
-import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
+import { projectAgentEnv } from './project-env.js';
 import { withAddDirMemory } from './add-dir-launch.js';
-import { setProjectWorktreeSettings } from './project-worktree.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   ensurePlansDirectory,
@@ -55,50 +49,13 @@ import {
   startPlanWatcher,
   stopPlanWatcher,
 } from './plans.js';
-import {
-  appendReasoningUpdate,
-  prepareReasoningFeed,
-  readReasoningFeed,
-  removeReasoningFeeds,
-} from './reasoning.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
-import {
-  initPrChecks,
-  isGhAuthError,
-  isGhMissingError,
-  isPrUrl,
-  refreshPrChecksWatcher,
-  startPrChecksWatcher,
-  stopPrChecksWatcher,
-} from './pr-checks.js';
-import { detectTaskPrs } from './task-prs.js';
 import { readCoverageSummary } from './coverage.js';
-import { loadEslintQualityFindings } from './eslint-quality-findings.js';
-import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
-import {
-  cancelTaskRuns,
-  cardRunKey,
-  runCardCheck,
-  suiteKeyPrefix,
-  suiteRunKey,
-} from './card-check.js';
-import { runScheduleCheck } from './schedule-check.js';
-import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import {
-  CARD_ID_PATTERN,
-  CARD_PUBLISH_MAX_BYTES,
-  type CardPublishRequest,
-} from '../shared/card-publish.js';
-import {
-  buildScriptInvocation,
-  buildWorktreeScriptEnv,
-  describeWorktreeScriptFailure,
-  optionalWorktreeScript,
-  runWorktreeScript,
-  validateWorktreeScript,
-} from './worktree-scripts.js';
-import { scanChange } from './change-scan.js';
+import { validateVerifyCommand, verificationRunner } from './verify.js';
+import { cancelTaskRuns } from './card-check.js';
+import type { CardPublishRequest } from '../shared/card-publish.js';
+import { buildScriptInvocation, optionalWorktreeScript } from './worktree-scripts.js';
 import {
   getMCPLogs,
   type MobileTaskRequest,
@@ -211,19 +168,8 @@ import {
   saveCustomThemeFile,
 } from './persistence.js';
 import { loadKeybindings, saveKeybindings } from './keybindings.js';
-import { askAboutCode, cancelAskAboutCode } from './ask-code.js';
 import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
-import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
-import { setMinimaxApiKey } from './ask-code-minimax.js';
-import { isStructuredPurpose } from './ask-code-purpose.js';
-import { readCheckSources } from './check-sources.js';
-import {
-  type AskCodeProvider,
-  isAskCodeEffort,
-  isAskCodeModel,
-  isChatModelId,
-} from '../shared/ask-code-models.js';
-import { listCodexModels } from './codex-models.js';
+import { isAskCodeEffort, isChatModelId } from '../shared/ask-code-models.js';
 import path from 'path';
 import {
   assertBoolean,
@@ -261,11 +207,17 @@ import {
   validateRelativePath,
   worktreePathArg,
 } from './ipc-args.js';
+import { registerAskCodeHandlers } from './register-ask-code.js';
 import { registerDialogHandlers } from './register-dialogs.js';
+import { registerDockerHandlers } from './register-docker.js';
 import { registerFileHandlers } from './register-files.js';
 import { registerNotificationHandlers } from './register-notifications.js';
+import { registerPrCheckHandlers } from './register-pr-checks.js';
+import { registerProjectSettingsHandlers } from './register-project-settings.js';
+import { registerReasoningHandlers } from './register-reasoning.js';
 import { registerShellHandlers } from './register-shell.js';
 import { registerSystemHandlers } from './register-system.js';
+import { registerVerificationHandlers } from './register-verification.js';
 import { registerWindowHandlers } from './register-window.js';
 
 export function selectMcpJsonDir(worktreePath: string | undefined, projectRoot: string): string {
@@ -410,31 +362,6 @@ const MAX_MERGE_IMPACT_CANDIDATES = 30;
 function validateCommitHash(hash: unknown, label: string): void {
   if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
   if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new Error(`${label} must be a valid hex commit hash`);
-}
-
-/** Anything the renderer did not name falls back to the Claude Code CLI. */
-function askCodeProvider(value: unknown): AskCodeProvider {
-  if (value === 'minimax' || value === 'codex') return value;
-  return 'claude';
-}
-
-function getOptionalDockerfilePath(value: unknown): string | undefined {
-  assertOptionalString(value, 'dockerfilePath');
-  if (value !== undefined) validatePath(value, 'dockerfilePath');
-  return value;
-}
-
-function getOptionalBuildContext(value: unknown): string | undefined {
-  assertOptionalString(value, 'buildContext');
-  if (value !== undefined) validatePath(value, 'buildContext');
-  return value;
-}
-
-function getOptionalImageTag(value: unknown): string | undefined {
-  assertOptionalString(value, 'imageTag');
-  const imageTag = value?.trim();
-  if (imageTag === '') throw new Error('imageTag must be a non-empty string');
-  return imageTag;
 }
 
 export function registerAllHandlers(win: BrowserWindow): void {
@@ -1025,39 +952,8 @@ If you allow it, this agent session can start more tasks in that project until t
 
   // --- Agent commands ---
   ipcMain.handle(IPC.ListAgents, () => listAgents());
-  ipcMain.handle(IPC.CheckDockerAvailable, () => isDockerAvailable());
-  ipcMain.handle(IPC.CheckDockerImageExists, (_e, args) => {
-    assertString(args.image, 'image');
-    const dockerfilePath = getOptionalDockerfilePath(args.dockerfilePath);
-    return dockerImageExists(args.image, dockerfilePath ? { dockerfilePath } : undefined);
-  });
-  ipcMain.handle(IPC.BuildDockerImage, (_e, args) => {
-    assertString(args.onOutputChannel, 'onOutputChannel');
-    const dockerfilePath = getOptionalDockerfilePath(args.dockerfilePath);
-    const buildContext = getOptionalBuildContext(args.buildContext);
-    const imageTag = getOptionalImageTag(args.imageTag);
-    return buildDockerImage(
-      notify,
-      args.onOutputChannel,
-      dockerfilePath || buildContext || imageTag
-        ? { dockerfilePath, buildContext, imageTag }
-        : undefined,
-    );
-  });
-  ipcMain.handle(IPC.ResolveProjectDockerfile, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    const dockerfilePath = resolveProjectDockerfile(args.projectRoot);
-    if (!dockerfilePath) return null;
-    return {
-      dockerfilePath,
-      imageTag: projectImageTag(dockerfilePath),
-      buildContext: args.projectRoot,
-    };
-  });
-  ipcMain.handle(IPC.ReadCheckSources, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    return readCheckSources(args.projectRoot);
-  });
+  registerDockerHandlers(notify);
+  registerVerificationHandlers(win);
 
   // --- Task commands ---
   ipcMain.handle(IPC.CreateTask, async (_e, args) => {
@@ -1467,307 +1363,13 @@ If you allow it, this agent session can start more tasks in that project until t
     return readPlanForWorktree(args.worktreePath, fileName);
   });
 
-  // --- PR CI status watcher ---
-  initPrChecks(win);
-  ipcMain.handle(IPC.StartPrChecksWatcher, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    assertString(args.prUrl, 'prUrl');
-    assertString(args.taskName, 'taskName');
-    assertString(args.watchId, 'watchId');
-    if (!isPrUrl(args.prUrl)) return; // defense in depth — also re-checked downstream
-    const branch = args.branch ?? null;
-    if (branch !== null) {
-      validatePath(branch.worktreePath, 'branch.worktreePath');
-      validateBranchName(branch.branchName, 'branch.branchName');
-    }
-    startPrChecksWatcher({
-      taskId: args.taskId,
-      prUrl: args.prUrl,
-      taskName: args.taskName,
-      watchId: args.watchId,
-      babysit: args.babysit === true,
-      branch: branch && { worktreePath: branch.worktreePath, branchName: branch.branchName },
-    });
-  });
-  ipcMain.handle(IPC.StopPrChecksWatcher, (_e, args) => {
-    assertString(args.watchId, 'watchId');
-    stopPrChecksWatcher(args.watchId);
-  });
-  ipcMain.handle(IPC.DetectPrForBranch, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    validateBranchName(args.branchName, 'branchName');
-    assertOptionalString(args.printedPrUrl, 'printedPrUrl');
-    // Only compared to branch names, never passed to git.
-    assertOptionalString(args.baseBranch, 'baseBranch');
-    return detectTaskPrs(args.worktreePath, args.branchName, {
-      printedPrUrl: args.printedPrUrl || undefined,
-      baseBranch: args.baseBranch || undefined,
-    }).catch((err: unknown) => {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (isGhMissingError(err)) {
-        return { url: null, unavailable: 'missing' };
-      }
-      if (code === 'ENOENT') return { url: null };
-      if (isGhAuthError(err)) {
-        return { url: null, unavailable: 'auth' };
-      }
-      console.warn('[pr-checks] branch PR detection failed:', (err as Error)?.message ?? err);
-      // Unlisted, not PR-less: Finish then asks before merging locally.
-      return { url: null, failedRepos: ['.'] };
-    });
-  });
-  ipcMain.handle(IPC.RefreshPrChecksWatcher, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    assertBoolean(args.pushed, 'pushed');
-    refreshPrChecksWatcher(args.taskId, args.pushed);
-  });
+  registerPrCheckHandlers(win);
 
-  // --- Local ESLint quality findings ---
-  ipcMain.handle(IPC.GetEslintQualityFindings, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    assertStringArray(args.filePaths, 'filePaths');
-    for (const filePath of args.filePaths) validateRelativePath(filePath, 'filePath');
-    return loadEslintQualityFindings(args.worktreePath, args.filePaths);
-  });
+  registerReasoningHandlers();
 
-  // --- Project verify command ---
-  ipcMain.handle(IPC.RunTaskVerification, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    const worktreePath = worktreePathArg(args);
-    validateVerifyCommand(args.command);
-    assertOptionalString(args.branchName, 'branchName');
-    assertString(args.onOutput?.__CHANNEL_ID__, 'channelId');
-    assertOptionalString(args.onStart?.__CHANNEL_ID__, 'onStart channelId');
-    assertOptionalBoolean(args.checkSuite, 'checkSuite');
-    if (args.checkSuite) assertString(args.checkId, 'checkId');
-    assertOptionalString(args.expectedHeadSha, 'expectedHeadSha');
-    assertOptionalBoolean(args.lowPriority, 'lowPriority');
-    const channel = `channel:${args.onOutput.__CHANNEL_ID__}`;
-    const startChannel = args.onStart && `channel:${args.onStart.__CHANNEL_ID__}`;
-    return verificationRunner.start({
-      // Check-suite checks have their own keys so they never cancel a manual run.
-      key: args.checkSuite ? suiteRunKey(args.taskId, args.checkId) : args.taskId,
-      taskId: args.taskId,
-      expectedHeadSha: args.expectedHeadSha,
-      lowPriority: args.lowPriority === true,
-      worktreePath,
-      command: args.command,
-      env: buildVerifyEnv({ taskId: args.taskId, branchName: args.branchName, worktreePath }),
-      onOutput: (chunk) => {
-        if (!win.isDestroyed()) win.webContents.send(channel, chunk);
-      },
-      onStart: (startedAt) => {
-        if (startChannel && !win.isDestroyed()) win.webContents.send(startChannel, startedAt);
-      },
-    });
-  });
-  ipcMain.handle(IPC.RunCardCheck, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    if (
-      typeof args.cardId !== 'string' ||
-      args.cardId.length > 40 ||
-      !CARD_ID_PATTERN.test(args.cardId)
-    )
-      throw new Error('cardId must be a card id');
-    const worktreePath = worktreePathArg(args);
-    validateVerifyCommand(args.command);
-    if (args.mode !== 'exit-code' && args.mode !== 'json')
-      throw new Error('mode must be exit-code or json');
-    assertOptionalString(args.branchName, 'branchName');
-    const baseBranch = optionalBaseBranch(args);
-    assertString(args.diff, 'diff');
-    assertOptionalString(args.taskName, 'taskName');
-    assertOptionalString(args.previous, 'previous');
-    assertOptionalBoolean(args.askedByUser, 'askedByUser');
-    assertOptionalString(args.onStart?.__CHANNEL_ID__, 'onStart channelId');
-    if ((args.taskName?.length ?? 0) > 500) throw new Error('taskName too long');
-    if ((args.previous?.length ?? 0) > CARD_PUBLISH_MAX_BYTES)
-      throw new Error('previous too large');
-    // The check runs on this computer. In a folder a Docker agent writes it runs
-    // only when the user asks, whatever the renderer believes about the task.
-    if (args.askedByUser !== true && sandboxedWorktreeOf(worktreePath) !== null)
-      throw new Error("A Docker task's checks run only when you ask for them.");
-    const startChannel = args.onStart && `channel:${args.onStart.__CHANNEL_ID__}`;
-    return runCardCheck(verificationRunner, {
-      key: cardRunKey(args.taskId, args.cardId),
-      taskId: args.taskId,
-      worktreePath,
-      command: args.command,
-      mode: args.mode,
-      env: {
-        ...buildVerifyEnv({ taskId: args.taskId, branchName: args.branchName, worktreePath }),
-        PC_TASK_NAME: args.taskName ?? '',
-        PC_BASE_BRANCH: baseBranch ?? '',
-      },
-      previous: args.previous,
-      diff: args.diff,
-      onStart: (startedAt) => {
-        if (startChannel && !win.isDestroyed()) win.webContents.send(startChannel, startedAt);
-      },
-    });
-  });
-  // A Project chat schedule's change check, in the project root.
-  ipcMain.handle(IPC.RunScheduleCheck, (_e, args) => runScheduleCheck(args));
-  ipcMain.handle(IPC.CancelTaskVerification, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    assertOptionalBoolean(args.checkSuite, 'checkSuite');
-    assertOptionalString(args.checkId, 'checkId');
-    if (!args.checkSuite) return verificationRunner.cancel(args.taskId);
-    // Without a check id, Stop and Rebuild cancel every suite check of the task.
-    return args.checkId
-      ? verificationRunner.cancel(suiteRunKey(args.taskId, args.checkId))
-      : verificationRunner.cancelPrefix(suiteKeyPrefix(args.taskId));
-  });
-  ipcMain.handle(IPC.GetChangeScan, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    if (args.baseBranch !== undefined) validateBranchName(args.baseBranch, 'baseBranch');
-    return scanChange(worktreePath, args.baseBranch);
-  });
+  registerProjectSettingsHandlers();
 
-  // --- Task-scoped reasoning reports ---
-  const reasoningArgs = (args: IpcArgs): [string, string, string] => {
-    assertString(args.worktreePath, 'worktreePath');
-    assertString(args.taskId, 'taskId');
-    assertString(args.agentId, 'agentId');
-    return [args.worktreePath, args.taskId, args.agentId];
-  };
-  ipcMain.handle(IPC.ReadReasoningFeed, (_e, args) => {
-    const [worktreePath, taskId, agentId] = reasoningArgs(args);
-    assertOptionalString(args.knownStamp, 'knownStamp');
-    return readReasoningFeed({ worktreePath, taskId, agentId }, args.knownStamp);
-  });
-  ipcMain.handle(IPC.RemoveReasoningFeeds, (_e, args) => {
-    assertString(args.worktreePath, 'worktreePath');
-    assertString(args.taskId, 'taskId');
-    removeReasoningFeeds(args.worktreePath, args.taskId);
-  });
-  ipcMain.handle(IPC.PrepareReasoningFeed, (_e, args) => {
-    return prepareReasoningFeed(...reasoningArgs(args));
-  });
-  ipcMain.handle(IPC.AppendReasoningUpdate, (_e, args) => {
-    return appendReasoningUpdate(...reasoningArgs(args), args.update);
-  });
-  ipcMain.handle(IPC.CommitReasoningEdit, (_e, args) => {
-    return appendReasoningUpdate(...reasoningArgs(args), args.update, 'user');
-  });
-
-  // --- Ask about code ---
-  ipcMain.handle(IPC.SetProjectAgentEnv, (_e, args) => {
-    assertString(args.projectId, 'projectId');
-    setProjectAgentEnv(args.projectId, args.env);
-  });
-
-  ipcMain.handle(IPC.SetProjectWorktreeSettings, (_e, args) => {
-    assertString(args.projectId, 'projectId');
-    setProjectWorktreeSettings(args.projectId, args);
-  });
-
-  // A project's suspend or resume script, run headless in the worktree of a
-  // task being minimized or restored. The renderer does not wait on it to
-  // change the layout; a failure comes back as a warning to show.
-  ipcMain.handle(IPC.RunWorktreeLifecycleScript, async (_e, args) => {
-    if (args.kind !== 'suspend' && args.kind !== 'resume')
-      throw new Error('kind must be "suspend" or "resume"');
-    const projectRoot = projectRootArg(args);
-    const worktreePath = worktreePathArg(args);
-    const branchName = args.branchName ? branchNameArg(args) : undefined;
-    assertOptionalString(args.projectId, 'projectId');
-    assertOptionalString(args.taskId, 'taskId');
-    validateWorktreeScript(args.script, 'script');
-    const result = await runWorktreeScript({
-      worktreePath,
-      projectRoot,
-      script: args.script,
-      taskId: args.taskId,
-      env: {
-        ...projectAgentEnv(args.projectId),
-        ...buildWorktreeScriptEnv({ projectRoot, worktreePath, branchName }),
-      },
-    });
-    const warning = describeWorktreeScriptFailure(
-      args.kind === 'suspend' ? 'Suspend' : 'Resume',
-      result,
-    );
-    return warning ? { warning } : {};
-  });
-
-  ipcMain.handle(IPC.SetMinimaxApiKey, (_e, args) => {
-    assertString(args.key, 'key');
-    setMinimaxApiKey(args.key);
-  });
-
-  ipcMain.handle(IPC.AskAboutCode, (_e, args) => {
-    // A consult runs only through the consult service, which owns its caps and notice.
-    if (
-      args.purpose !== undefined &&
-      (!isStructuredPurpose(args.purpose) || args.purpose === 'consult')
-    )
-      throw new Error('Invalid code Q&A purpose');
-    assertString(args.requestId, 'requestId');
-    assertString(args.prompt, 'prompt');
-    assertString(args.onOutput?.__CHANNEL_ID__, 'channelId');
-    // Resource samples are app-wide and need no repository context.
-    const cwd = args.purpose === 'resources' ? path.dirname(process.execPath) : args.cwd;
-    validatePath(cwd, 'cwd');
-    const provider = askCodeProvider(args.provider);
-    // Validate provider-specific model values before they reach a CLI or API backend.
-    if (args.model !== undefined && !isAskCodeModel(provider, args.model))
-      throw new Error('Invalid code Q&A model');
-    if (args.effort !== undefined && !isAskCodeEffort(provider, args.effort))
-      throw new Error('Invalid code Q&A reasoning level');
-    assertOptionalString(args.envFile, 'envFile');
-    assertOptionalString(args.projectId, 'projectId');
-    assertOptionalString(args.taskId, 'taskId');
-    askAboutCode(win, {
-      purpose: args.purpose,
-      requestId: args.requestId,
-      channelId: args.onOutput.__CHANNEL_ID__,
-      prompt: args.prompt,
-      cwd,
-      provider,
-      model: args.model,
-      effort: args.effort,
-      envFile: args.envFile,
-      projectId: args.projectId,
-      taskId: args.taskId,
-    });
-  });
-
-  ipcMain.handle(IPC.CancelAskAboutCode, (_e, args) => {
-    assertString(args.requestId, 'requestId');
-    cancelAskAboutCode(args.requestId);
-  });
-
-  ipcMain.handle(IPC.CaptureTaskScreens, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    validatePath(args.worktreePath, 'worktreePath');
-    assertOptionalString(args.baseBranch, 'baseBranch');
-    assertOptionalString(args.envFile, 'envFile');
-    assertOptionalString(args.projectId, 'projectId');
-    return captureTaskScreens({
-      taskId: args.taskId,
-      worktreePath: args.worktreePath,
-      baseBranch: args.baseBranch,
-      envFile: args.envFile,
-      projectId: args.projectId,
-      onStep: (step) => notify(IPC.TaskScreensProgress, { taskId: args.taskId, step }),
-      onAsk: (commands) => notify(IPC.TaskScreensProgress, { taskId: args.taskId, commands }),
-    });
-  });
-
-  ipcMain.handle(IPC.CancelTaskScreens, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    cancelTaskScreens(args.taskId);
-  });
-
-  ipcMain.handle(IPC.ApproveTaskScreens, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    assertString(args.after, 'after');
-    assertOptionalString(args.before, 'before');
-    approveTaskScreens(args.taskId, { after: args.after, before: args.before });
-  });
-
-  ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
+  registerAskCodeHandlers(win, notify);
 
   registerDocumentHandlers(win);
   registerProjectDataHandlers(notifyMemoryChanged);
