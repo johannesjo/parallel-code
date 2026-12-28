@@ -1405,7 +1405,10 @@
                 <p>Window lifecycle, validated capabilities, long-lived process registries.</p>
                 <ul class="node-list">
                   <li><code>electron/main.ts</code> — environment, window, permissions</li>
-                  <li><code>electron/ipc/register.ts</code> — capability facade</li>
+                  <li>
+                    <code>electron/ipc/register.ts</code>, <code>register-*.ts</code> — capability
+                    facade
+                  </li>
                   <li><code>electron/ipc/pty.ts</code> — native and Docker PTYs</li>
                   <li>
                     <code>electron/ipc/git.ts</code> — diffs and status;
@@ -2005,8 +2008,8 @@
                 <div class="change-row">
                   <dt>New desktop capability</dt>
                   <dd>
-                    Channel manifest, preload allowlist, <code>register.ts</code>, a focused main
-                    module, shared DTOs, and allowlist tests.
+                    Channel manifest, preload allowlist, a <code>register-*.ts</code> module, a
+                    focused main module, shared DTOs, and allowlist tests.
                   </dd>
                 </div>
                 <div class="change-row">

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { branchNameArg, optionalBaseBranch, projectRootArg, worktreePathArg } from './ipc-args.js';
 import { openExternalHttpUrl, validateExternalHttpUrl } from './register-shell.js';
-import { selectMcpJsonDir, selectMcpJsonFile, shouldWriteMcpJson } from './register.js';
+import { selectMcpJsonDir, selectMcpJsonFile, shouldWriteMcpJson } from './mcp-launch-config.js';
 
 describe('selectMcpJsonDir', () => {
   it('returns worktreePath when defined', () => {

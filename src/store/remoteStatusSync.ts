@@ -4,7 +4,7 @@
 // computation because it depends on reactive terminal/git/steps state; main
 // simply caches the latest snapshot and re-broadcasts it to connected phones.
 //
-// See electron/ipc/register.ts (Remote_UpdateTaskStatus handler) for the
+// See electron/ipc/register-remote.ts (Remote_UpdateTaskStatus handler) for the
 // main-side cache, and electron/remote/server.ts buildAgentList for how the
 // cached attention is attached to each RemoteAgent.
 
