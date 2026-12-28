@@ -8,6 +8,7 @@ import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
 import * as git from './git.js';
 import * as tasks from './tasks.js';
+import { verificationRunner } from './verify.js';
 import { DelegationService } from '../mcp/delegation.js';
 
 const { handlers, spawnAgent, killAgent } = vi.hoisted(() => ({
@@ -171,6 +172,49 @@ describe('DeleteTask after a merge', () => {
     vi.spyOn(tasks, 'deleteTask').mockResolvedValue(result);
     await expect(request()).resolves.toEqual(result);
     expect(unregister).not.toHaveBeenCalled();
+  });
+
+  /** The runs asked to stop so far, by key or key prefix. */
+  const watchStoppedRuns = () => {
+    const stopped: string[] = [];
+    const record = (key: string) => stopped.push(key) > 0;
+    vi.spyOn(verificationRunner, 'cancel').mockImplementation(record);
+    vi.spyOn(verificationRunner, 'cancelPrefix').mockImplementation(record);
+    return stopped;
+  };
+
+  it('stops the check runs of the task before its worktree goes', async () => {
+    vi.spyOn(DelegationService.prototype, 'unregister').mockReturnValue();
+    const stopped = watchStoppedRuns();
+    let atDeletion: string[] = [];
+    vi.spyOn(tasks, 'deleteTask').mockImplementation(async () => {
+      atDeletion = [...stopped];
+      return {};
+    });
+
+    await request();
+
+    expect(atDeletion).toEqual(['task', 'task:suite:', 'task:card:']);
+  });
+
+  it.each([
+    ['keeps it after a merge', HEAD],
+    ['refuses to close it', undefined],
+  ])('leaves the check runs of a parent alone when it %s', async (_name, mergedHead) => {
+    vi.spyOn(DelegationService.prototype, 'getTask').mockReturnValue({
+      taskId: 'task',
+      delegationParent: true,
+    } as ReturnType<DelegationService['getTask']>);
+    vi.spyOn(DelegationService.prototype, 'closeParent').mockRejectedValue(
+      new Error('A child launch is still settling.'),
+    );
+    const stopped = watchStoppedRuns();
+
+    const result = request({ mergedHead });
+    if (mergedHead) await expect(result).resolves.toHaveProperty('kept');
+    else await expect(result).rejects.toThrow('still settling');
+
+    expect(stopped).toEqual([]);
   });
 
   it('keeps a task that started sub-tasks while it merged', async () => {

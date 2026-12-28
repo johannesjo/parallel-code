@@ -57,6 +57,8 @@ import {
 } from '../ipc/pty.js';
 import { chatAcceptsPrompt, chatForSession, chatTranscript } from '../chat/peer-sessions.js';
 import { deleteTask } from '../ipc/tasks.js';
+import { verificationRunner } from '../ipc/verify.js';
+import { cancelTaskRuns } from '../ipc/card-check.js';
 import { errMessage, warn as logWarn } from '../log.js';
 import { projectTeardownOptions } from '../ipc/project-worktree.js';
 import type {
@@ -2096,6 +2098,8 @@ export class DelegationService {
       this.options.persist();
       this.expireMessages();
       this.options.changed({ taskId, detachedChildIds });
+      // Also when the worktree is kept: with the task gone, nobody could see or stop its runs.
+      cancelTaskRuns(verificationRunner, taskId);
       const agentIds = getActiveAgentIds().filter(
         (agentId) => getAgentMeta(agentId)?.taskId === taskId,
       );

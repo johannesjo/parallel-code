@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   writePrompt: vi.fn(),
   inputBlocker: vi.fn(),
   worktreeDiff: vi.fn(),
+  /** Keys of the check runs still going. */
+  checkRuns: new Set<string>(),
 }));
 vi.mock('node:child_process', () => ({
   execFile: Object.assign(vi.fn(), { [promisify.custom]: mocks.git }),
@@ -55,6 +57,15 @@ vi.mock('../ipc/pty.js', () => ({
   getAgentInputBlocker: mocks.inputBlocker,
 }));
 vi.mock('../ipc/tasks.js', () => ({ deleteTask: mocks.remove }));
+vi.mock('../ipc/verify.js', () => ({
+  verificationRunner: {
+    cancel: (key: string) => mocks.checkRuns.delete(key),
+    cancelPrefix: (prefix: string) => {
+      for (const key of [...mocks.checkRuns])
+        if (key.startsWith(prefix)) mocks.checkRuns.delete(key);
+    },
+  },
+}));
 vi.mock('./worktree-diff.js', () => ({ getWorktreeDiff: mocks.worktreeDiff }));
 vi.mock('./canvas-config.js', () => ({
   canConfigureCanvasMcp: (command: string, args: string[]) =>
@@ -2169,6 +2180,65 @@ describe('backend detach normalization', () => {
     expect(saved.tasks.child).not.toHaveProperty('mcpLaunchArgs');
     expect(saved.tasks.child.delegationPaused).toBe(true);
     expect(saved.taskOrder).toEqual(['child']);
+  });
+});
+
+describe('check runs when a parent closes', () => {
+  const parentRuns = ['parent', 'parent:suite:unit', 'parent:suite:e2e', 'parent:card:lint'];
+  const childRuns = ['child', 'child:suite:unit', 'child:card:lint'];
+
+  async function registerFamily(parent: Partial<TaskAuthorityInput> = {}) {
+    await register('parent', parent);
+    await register('child', { parentTaskId: 'parent' });
+  }
+
+  beforeEach(() => {
+    mocks.checkRuns.clear();
+    for (const key of [...parentRuns, ...childRuns]) mocks.checkRuns.add(key);
+  });
+
+  it("stops the parent's verify, suite and card runs before its worktree goes, and no child's", async () => {
+    await registerFamily();
+    let atDeletion: string[] = [];
+    mocks.remove.mockImplementationOnce(async () => {
+      atDeletion = [...mocks.checkRuns];
+    });
+
+    await service.closeParent('parent', true);
+
+    expect(mocks.remove).toHaveBeenCalledOnce();
+    expect(atDeletion).toEqual(childRuns);
+    expect([...mocks.checkRuns]).toEqual(childRuns);
+  });
+
+  it.each([
+    ['an external worktree', { externalWorktree: true }],
+    ['a task in the project checkout', { gitIsolation: 'direct' }],
+  ] as const)('stops them too for %s, which is kept', async (_name, extra) => {
+    await registerFamily(extra);
+
+    await service.closeParent('parent', true);
+
+    expect(mocks.remove).not.toHaveBeenCalled();
+    expect([...mocks.checkRuns]).toEqual(childRuns);
+  });
+
+  it('stops none while a child launch is still settling', async () => {
+    await registerFamily();
+    let launched: (child: CoordinatedTask) => void = () => {};
+    core.createTask.mockReturnValueOnce(
+      new Promise<CoordinatedTask>((resolve) => {
+        launched = resolve;
+      }),
+    );
+    const created = service.create(assignment());
+    await vi.waitFor(() => expect(core.createTask).toHaveBeenCalled());
+
+    await expect(service.closeParent('parent', true)).rejects.toThrow('still settling');
+
+    expect([...mocks.checkRuns]).toEqual([...parentRuns, ...childRuns]);
+    launched(childRecord());
+    await created;
   });
 });
 

@@ -1258,16 +1258,15 @@ If you allow it, this agent session can start more tasks in that project until t
     const mergedHead =
       args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
     const shown = optionalShownWork(args);
-    if (args.taskId) {
-      consults.closeTask(args.taskId);
-      cancelTaskRuns(verificationRunner, args.taskId);
-    }
+    if (args.taskId) consults.closeTask(args.taskId);
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
     if (authority?.delegationParent || authority?.coordinatorMode) {
       // It started children during the merge; only a close detaches them.
       if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
       return delegation.closeParent(authority.taskId, args.deleteBranch);
     }
+    // A parent has returned above: closeParent stops its runs, unless closing is refused.
+    if (args.taskId) cancelTaskRuns(verificationRunner, args.taskId);
     for (const agentId of args.agentIds) pendingSpawns.delete(agentId);
     const result = await deleteTask({
       taskId: args.taskId,
