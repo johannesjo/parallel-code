@@ -26,7 +26,6 @@ vi.mock('./store', () => ({
       },
     },
   },
-  modelLabel: () => '',
 }));
 
 let dispose: (() => void) | undefined;

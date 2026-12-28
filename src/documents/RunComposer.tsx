@@ -6,17 +6,16 @@ import {
   buildCandidateSpecs,
   dispatchDocumentRun,
   documentMainAgentId,
-  documentModelChoices,
   documentStore,
   setDocumentMainAgent,
   setDocumentComposerDraft,
   setDocumentSelection,
   setDocumentModelChoice,
-  withModelChoice,
   type ComposerMode,
   type DispatchSelection,
   type DocumentSelection,
 } from './store';
+import { documentModelChoices, withModelChoice } from './model-choice';
 import { createAnchor, unplacedAnchor, withExcerpt } from './annotation-anchor';
 import { isUnplacedSelection, readableQuote } from './page-selection-blocks';
 import { afterPress, onPressOutside } from './press';

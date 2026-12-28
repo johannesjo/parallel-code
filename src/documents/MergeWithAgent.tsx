@@ -4,13 +4,8 @@ import { useDialogHold } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
 import { getProject } from '../store/projects';
-import {
-  documentMainAgentId,
-  documentModelChoices,
-  documentStore,
-  mergeDocumentCandidates,
-  modelLabel,
-} from './store';
+import { documentMainAgentId, documentStore, mergeDocumentCandidates } from './store';
+import { documentModelChoices, modelLabel } from './model-choice';
 import type { DocumentRunRecord } from './types';
 import { registerCompareForm } from './workspace-ui';
 import { SparkleIcon } from '../components/icons';

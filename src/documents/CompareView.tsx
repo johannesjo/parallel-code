@@ -33,12 +33,8 @@ import {
   hunkScope,
   wordChangeBlocks,
 } from './block-merge';
-import {
-  acceptDocumentCandidate,
-  documentStore,
-  modelLabel,
-  setDocumentCandidateNote,
-} from './store';
+import { acceptDocumentCandidate, documentStore, setDocumentCandidateNote } from './store';
+import { modelLabel } from './model-choice';
 import { RejectRunButton } from './RejectRunConfirm';
 import { getProject } from '../store/projects';
 import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../store/store';

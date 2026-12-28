@@ -38,7 +38,7 @@ export const FILE_LIMITS = {
   'src/components/icons.tsx': 1299,
   'src/documents/CompareView.tsx': 999,
   'src/documents/DocumentWorkspacePanel.tsx': 1390,
-  'src/documents/store.ts': 1892,
+  'src/documents/store.ts': 1866,
   'src/graph/GraphCanvas.tsx': 1162,
   'src/investigation/ReasoningGraph.tsx': 1231,
   'src/lib/create-understanding-tour.ts': 1344,

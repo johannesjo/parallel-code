@@ -12,7 +12,8 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { getProject } from '../store/projects';
-import { documentStore, modelLabel } from './store';
+import { modelLabel } from './model-choice';
+import { documentStore } from './store';
 import { openCandidateOutput, workspaceUi } from './workspace-ui';
 
 /** How often a running candidate's log is re-read. */
