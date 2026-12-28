@@ -129,6 +129,7 @@ function SuggestionCard(props: {
           {(whenDone) => (
             <button
               type="button"
+              class="task-suggestion-when-done"
               aria-pressed={whenDone().on}
               // Kept in place once it is too late, so the buttons after it do not move.
               disabled={busy() || whenDone().done}
@@ -139,6 +140,7 @@ function SuggestionCard(props: {
               }
               onClick={() => whenDone().onToggle()}
             >
+              <span class="task-suggestion-switch" aria-hidden="true" />
               Start when done
             </button>
           )}
