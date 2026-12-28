@@ -29,7 +29,7 @@ import { ReviewSection } from './ReviewSection';
 import { RetroButton } from './RetroButton';
 import { ScreensFollowUp } from './ScreensSection';
 import { createMergeState, EMPTY_TITLE_NOTE } from './merge-state';
-import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
+import { PR_MERGE_ACTIONS, createFinishPr } from './pr-actions';
 import { createPushRun } from './push-run';
 import {
   backgroundVerifyEnabled,
@@ -42,6 +42,7 @@ import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { keepTaskAfterMerge } from '../store/tasks';
+import { taskPrUrl } from '../store/task-prs';
 import { canCaptureScreens, taskScreens } from '../store/task-screens';
 import { bannerStyle, linkButtonStyle, sectionLabelStyle, theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';

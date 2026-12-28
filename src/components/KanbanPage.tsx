@@ -18,7 +18,7 @@ import { KanbanCardEditor, KanbanCardView, cardState, type EditorDraft } from '.
 import { KanbanMapView } from './KanbanMapView';
 import type { KanbanMapGrouping } from '../lib/kanban-map';
 import { BoardLane, BoardRail } from './board/BoardLane';
-import { useBoardClock } from './board/task-state';
+import { useBoardClock } from '../store/task-state';
 import {
   BOARD_KEY_MOVES,
   claimBoardFocus,

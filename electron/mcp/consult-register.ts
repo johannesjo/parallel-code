@@ -1,17 +1,12 @@
 import { ipcMain, type BrowserWindow } from 'electron';
 import { IPC } from '../ipc/channels.js';
 import { cancelConsult, runConsult } from '../ipc/ask-code.js';
+import type { CallRenderer } from '../ipc/renderer-bridge.js';
 import { assertOptionalString, assertString, validatePath } from '../ipc/validate.js';
 import { isAskCodeEffort, isAskCodeModel } from '../shared/ask-code-models.js';
 import type { ConsultAgent } from '../shared/consult.js';
 import { ConsultError, ConsultService, type ConsultContext } from './consult.js';
 import { deliverConsultNotice } from './consult-notice.js';
-
-type CallRenderer = <T>(
-  channel: IPC,
-  payload: Record<string, unknown>,
-  timeoutMs?: number,
-) => Promise<T>;
 
 function parseContext(value: unknown, asked: ConsultAgent): ConsultContext {
   if (!value || typeof value !== 'object') throw new Error('Invalid consult context');

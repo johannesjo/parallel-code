@@ -92,7 +92,7 @@ let disabledReason: 'missing' | 'auth' | null = null;
 /** A failed poll leaves `lastRefreshedAt` alone, so this throttles focus polls while gh keeps failing. */
 let lastFocusPollAt = 0;
 
-/** Public: wire window-lifecycle listeners. Call once from registerAllHandlers.
+/** Public: wire window-lifecycle listeners. Call once from registerPrCheckHandlers.
  *  Regaining focus re-checks PRs, since the user may have just merged one in the browser.
  *  We do NOT pause polling on `blur` — the point of OS notifications is to tell
  *  the user something finished while they were doing something else. We only

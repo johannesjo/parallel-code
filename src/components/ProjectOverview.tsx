@@ -20,7 +20,7 @@ import { libraryRevision, openLibraryEntry, setLibraryView } from '../store/libr
 import { startProjectTask } from '../store/store';
 import { getTaskAttentionState, getTaskDotStatus } from '../store/taskStatus';
 import type { Project, Task } from '../store/types';
-import { openTask } from './board/task-state';
+import { openTask } from '../store/task-state';
 import {
   ChevronRightSmallIcon,
   ClockIcon,
@@ -33,7 +33,7 @@ import {
 import type { ProjectMemory } from './MemoryPanel';
 import { nextRunLabel } from './SchedulesPanel';
 import { StatusDot } from './StatusDot';
-import { boardLanes } from './task-board-lanes';
+import { boardLanes } from '../store/task-board-lanes';
 
 const RECENT_LIMIT = 5;
 const PROPOSAL_LIMIT = 3;

@@ -2,7 +2,7 @@ import { reconcile } from 'solid-js/store';
 import { afterEach, expect, it, vi } from 'vitest';
 import { legacyRatingValues } from '../lib/confidence-card';
 import type { TaskConfidence } from '../lib/task-confidence';
-import { setStore, store } from '../store/core';
+import { setStore, store } from './core';
 import {
   extraPrWatchId,
   forgetTaskPrsDetected,
@@ -11,9 +11,9 @@ import {
   setPrChecks,
   setTaskExtraPrs,
   type PrChecksState,
-} from '../store/pr-checks-state';
-import { awaitsOpenPr } from '../store/task-prs';
-import type { Task } from '../store/types';
+} from './pr-checks-state';
+import { awaitsOpenPr } from './task-prs';
+import type { Task } from './types';
 import { boardLaneOf, subtaskWaitLabel } from './task-board-lanes';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));

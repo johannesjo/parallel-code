@@ -25,8 +25,9 @@ import {
   write,
 } from './merge-test-helpers.js';
 
-// Most of these wait for git to start a hook, on machines that may be busy.
-vi.setConfig({ testTimeout: 60_000 });
+// Most of these wait for git to start a hook, on machines that may be busy. The git calls of the
+// tests that run at the same time hold each other up.
+vi.setConfig({ testTimeout: 120_000 });
 
 let base: string;
 beforeAll(() => {
@@ -160,7 +161,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     const dir = repo[where];
     hangingHook(repo, 'post-checkout', { in: dir });
     const running = start(repo).catch((err: unknown) => err as Error);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(dir, 'both.txt', EDIT);
     if (staged) git(dir, 'add', 'both.txt');
     releaseHook(repo);
@@ -215,7 +216,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
       dir,
     );
     const outcome = start(repo).catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, outcome);
     const conflict = read(file) ?? '';
     expect(conflict).toContain('<<<<<<<');
     fs.appendFileSync(file, EDIT);
@@ -234,7 +235,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     // As it checks out the base, as it stops on the conflict, and as the app takes that back.
     hangingFilter(repo, 'README.md', worktree, 3);
     const outcome = rebaseOnBase(repo).catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, outcome);
     write(worktree, 'notes.txt', EDIT);
     releaseHook(repo);
     const { message } = (await outcome) as Error;
@@ -256,7 +257,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone edits files me
     const folder = path.join(repo.root, 'notes.txt');
     hangingHook(repo, 'post-merge', { in: repo.root });
     const running = merge(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     putFolder(folder);
     releaseHook(repo);
     expect(await running).toMatchObject({
@@ -457,7 +458,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     const before = snapshot(repo);
     hangingHook(repo, 'post-merge', { in: repo.root });
     const running = merge(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     // The list is the same in every worktree of a repository.
     git(repo.worktree, 'stash', 'drop', '-q');
     releaseHook(repo);
@@ -495,7 +496,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     const before = snapshot(repo);
     hangingHook(repo, 'pre-rebase', { in: worktree });
     const running = start(repo).catch((err: unknown) => err as Error);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(worktree, 'new.txt', EDIT);
     git(worktree, 'add', 'new.txt');
     git(worktree, 'commit', '-qm', 'Agent');
@@ -518,7 +519,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     const before = snapshot(repo);
     hangingHook(repo, hook, { in: repo[where] });
     const running = start(repo).catch((err: unknown) => err as Error);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     git(root, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '-b', 'hotfix');
     releaseHook(repo);
     const ended = await running;
@@ -539,7 +540,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
       git(repo.root, 'reset', '-q', '--', 'notes.txt');
       hangingHook(repo, 'post-merge', { in: repo.root });
       const running = merge(repo);
-      await hookRuns(repo);
+      await hookRuns(repo, running);
       // The main checkout is on main meanwhile, so an agent can have dev.
       const other = path.join(repo.state, 'dev');
       git(repo.root, 'worktree', 'add', '-q', other, 'dev');
@@ -566,7 +567,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     write(repo.worktree, 'notes.txt', 'notes of the agent\n');
     hangingHook(repo, 'pre-merge-commit', { in: repo.worktree });
     const running = mergeBase(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(repo.worktree, 'plan.txt', EDIT);
     releaseHook(repo);
     expect(await running).toBe(
@@ -585,7 +586,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     write(worktree, 'notes.txt', 'notes of the agent\n');
     hangingHook(repo, hook, { in: worktree });
     const running = start(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(worktree, 'plan.txt', EDIT);
     git(worktree, '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'Agent');
     releaseHook(repo);
@@ -603,7 +604,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     const { worktree } = repo;
     hangingHook(repo, 'post-merge', { in: worktree });
     const running = mergeBase(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(worktree, 'plan.txt', EDIT);
     git(worktree, 'add', 'plan.txt');
     releaseHook(repo);
@@ -618,7 +619,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     const { worktree } = repo;
     hangingHook(repo, 'pre-rebase', { in: worktree });
     const running = rebaseOnBase(repo).catch((err: unknown) => err as Error);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     // Git cannot switch to the base over this one, nor put its stash back over the other.
     for (const file of ['base.txt', 'plan.txt']) write(worktree, file, EDIT);
     releaseHook(repo);
@@ -643,7 +644,7 @@ describe.skipIf(process.platform === 'win32').concurrent('someone uses git meanw
     }
     hangingHook(repo, 'pre-merge-commit', { in: repo.worktree });
     const running = mergeBase(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     const theirs = git(other, 'stash', 'create', 'autostash');
     git(other, 'stash', 'store', '-m', 'autostash', theirs);
     releaseHook(repo);

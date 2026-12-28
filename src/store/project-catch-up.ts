@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, mapArray, on, type Accessor } from 'solid-js';
 import { VERIFY_CHECK_ID } from '../../electron/shared/checks';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import { cardTaskState } from '../components/board/task-state';
+import { cardTaskState } from './task-state';
 import type { VerificationRun } from '../ipc/types';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { plainMarkdownText } from '../lib/plain-markdown';

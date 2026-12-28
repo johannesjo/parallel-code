@@ -107,7 +107,7 @@ export type RemotePrStatusKind = 'merged' | 'ready' | 'blocked' | 'running' | 'f
 
 export type RemoteCiStatus = 'pending' | 'failure' | 'success';
 
-/** Mirrors the desktop board's lanes (src/components/task-board-lanes.ts). */
+/** Mirrors the desktop board's lanes (src/store/task-board-lanes.ts). */
 /** The desktop board's lanes; the main process passes on only these. */
 export const REMOTE_BOARD_LANES = [
   'needs',

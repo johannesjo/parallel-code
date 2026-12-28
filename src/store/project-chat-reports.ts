@@ -13,12 +13,11 @@
 import { batch, createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import type { CardTaskState } from '../components/board/task-state';
-import { taskPrUrl } from '../components/pr-actions';
+import type { CardTaskState } from './task-state';
 import { BOTTOM_LINE_CARD_ID, TLDR_CARD_ID } from '../lib/card-gallery';
 import { FINISHED_RESULT_CHARS } from '../lib/finished-turn';
 import { plainMarkdownText } from '../lib/plain-markdown';
-import { boardLaneOf, boardLaneTitle, boardTaskState } from '../components/task-board-lanes';
+import { boardLaneOf, boardLaneTitle, boardTaskState } from './task-board-lanes';
 import {
   mergeReports,
   PROJECT_CHAT_OUTBOX_LIMITS,
@@ -46,7 +45,7 @@ import {
   sendToProjectChat,
   taskReportsOptions,
 } from './project-chat-send';
-import { taskPrsChecks, toldPrsReady } from './task-prs';
+import { taskPrsChecks, taskPrUrl, toldPrsReady } from './task-prs';
 import { setPrefillPrompt } from './tasks';
 import type { Task } from './types';
 

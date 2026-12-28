@@ -16,7 +16,7 @@ import {
 } from '../store/store';
 import { taskProjectFilter } from '../store/task-project-filter';
 import type { Project, SettingsTab, Task } from '../store/types';
-import { openTask } from './board/task-state';
+import { openTask } from '../store/task-state';
 import {
   closeProjectChatSettings,
   projectChatSettingsOpen,

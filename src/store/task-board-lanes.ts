@@ -1,22 +1,17 @@
 import { isHiddenAgentTaskId } from '../documents/task-id';
-import { store } from '../store/core';
-import { isTaskBackgrounded } from '../store/background-tasks';
-import { isPrBabysat } from '../store/pr-babysit';
-import { pullRequestsLane } from '../store/pr-checks-state';
-import { awaitsOpenPr, hasOwnPrs, taskPrsChecks } from '../store/task-prs';
-import { isTaskReadyToMergeLocally } from '../store/local-merge';
-import { getProject } from '../store/projects';
-import { sortByProjectGroup } from '../store/sidebar-order';
-import { matchesTaskProjectFilter } from '../store/task-project-filter';
-import { taskWrapUp } from '../store/task-wrap-up';
-import { getTaskOpenQuestion, worktreeDiffersFromPr } from '../store/taskStatus';
-import type { Task } from '../store/types';
-import {
-  cardTaskState,
-  finishCheck,
-  type CardTaskState,
-  type FinishCheck,
-} from './board/task-state';
+import { store } from './core';
+import { isTaskBackgrounded } from './background-tasks';
+import { isPrBabysat } from './pr-babysit';
+import { pullRequestsLane } from './pr-checks-state';
+import { awaitsOpenPr, hasOwnPrs, taskPrsChecks } from './task-prs';
+import { isTaskReadyToMergeLocally } from './local-merge';
+import { getProject } from './projects';
+import { sortByProjectGroup } from './sidebar-order';
+import { matchesTaskProjectFilter } from './task-project-filter';
+import { taskWrapUp } from './task-wrap-up';
+import { getTaskOpenQuestion, worktreeDiffersFromPr } from './taskStatus';
+import type { Task } from './types';
+import { cardTaskState, finishCheck, type CardTaskState, type FinishCheck } from './task-state';
 import { holdWorking } from './task-board-hold';
 
 export type BoardLaneId = 'needs' | 'working' | 'stopped' | 'pr' | 'ready' | 'done' | 'snoozed';

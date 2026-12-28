@@ -56,8 +56,9 @@ import {
   write,
 } from './merge-test-helpers.js';
 
-// Most of these wait for git to start a hook, on machines that may be busy.
-vi.setConfig({ testTimeout: 60_000 });
+// Most of these wait for git to start a hook, on machines that may be busy. The git calls of the
+// tests that run at the same time hold each other up.
+vi.setConfig({ testTimeout: 120_000 });
 
 // Hooks here are shell scripts, and Windows ends git without asking.
 const describeOnPosix = describe.skipIf(process.platform === 'win32');
@@ -477,7 +478,7 @@ describeOnPosix('a conflict', () => {
     hangingHook(repo, 'post-checkout', { in: repo.root });
     use(repo);
     const running = merge(repo, true).catch((err: unknown) => err as Error);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     // The task has deleted it, so there is nothing for Git to write.
     write(repo.root, 'two.txt', 'edited meanwhile\n');
     releaseHook(repo);
@@ -623,7 +624,7 @@ describeOnPosix('other merges of the repository', () => {
     const mergeB = () =>
       mergeTask(repo.root, 'task/b', false, null, false, 'main', second, undefined, true);
     const running = merge(repo).catch((err: unknown) => err);
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, running);
 
     // One that has not begun ends at once, and the one before it goes on.
     const waiting = mergeB();
@@ -670,7 +671,7 @@ describeOnPosix.concurrent('git that ends without cleaning up, as on Windows', (
     hangingFilter(repo, file, repo[where]);
     const lock = lockIn(repo[where]);
     const running = cancelInHook(repo, merge(repo, squash));
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     expect(fs.existsSync(lock)).toBe(true);
     expect(await running).toEqual(new Error(MERGE_CANCELLED));
     expect(snapshot(repo)).toEqual(before);
@@ -695,7 +696,7 @@ describeOnPosix.concurrent('git that ends without cleaning up, as on Windows', (
     const repo = createRepo(base, 'fast-forward');
     hangingHook(repo, 'post-checkout', { in: repo.root });
     const running = merge(repo).catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     // Git holds none while a hook runs that comes after the switch, so this is someone else's.
     const lock = lockIn(repo.root);
     fs.writeFileSync(lock, holds);
@@ -809,7 +810,7 @@ describeOnPosix.concurrent('git that something else kills', () => {
     const before = snapshot(repo);
     hangingFilter(repo, file, repo[where]);
     const merging = merge(repo, squash).catch((err: unknown) => err);
-    const filter = await hookRuns(repo);
+    const filter = await hookRuns(repo, merging);
     process.kill(parentOf(filter), 'SIGKILL');
     expect(String(await merging)).toContain('Git ended unexpectedly (SIGKILL).');
     expect(isAlive(filter)).toBe(false);
@@ -821,7 +822,7 @@ describeOnPosix.concurrent('git that something else kills', () => {
     const before = snapshot(repo);
     hangingHook(repo, 'pre-commit', { in: repo.root });
     const merging = merge(repo, true).catch((err: unknown) => String(err));
-    const hook = await hookRuns(repo);
+    const hook = await hookRuns(repo, merging);
     process.kill(parentOf(parentOf(hook)), 'SIGKILL');
     expect(await merging).toBe(
       'Error: Commit failed: Git ended unexpectedly (SIGKILL). The system does that when memory ' +
@@ -836,7 +837,7 @@ describeOnPosix.concurrent('git that something else kills', () => {
     const before = snapshot(repo);
     hangingHook(repo, 'post-merge', { in: repo.root });
     const merging = merge(repo);
-    const hook = await hookRuns(repo);
+    const hook = await hookRuns(repo, merging);
     process.kill(parentOf(parentOf(hook)), 'SIGKILL');
     expect((await merging).warning).toBe(
       'Git ended unexpectedly afterwards, maybe before a hook that runs then was done.',
@@ -940,7 +941,7 @@ describeOnPosix('someone who is quicker than the next command', () => {
       const { main, branch, rest } = snapshot(repo);
       hangingHook(repo, hook, { in: repo.worktree });
       const merging = mergeApproved(repo, { head: branch }).catch((err: unknown) => err);
-      await hookRuns(repo);
+      await hookRuns(repo, merging);
       // The approved commit is not from the same second, except in a test.
       const later = new Date(Date.now() + 60_000).toISOString();
       git(repo.worktree, 'commit', '-qm', 'late', '--allow-empty', `--date=${later}`);
@@ -980,12 +981,13 @@ describeOnPosix('the time limit', () => {
     const before = snapshot(repo);
     hangingHook(repo, 'pre-commit', { in: repo.root });
     limit.ms = 1_500;
-    await expect(merge(repo, true)).rejects.toThrow(
+    const merging = merge(repo, true);
+    await expect(merging).rejects.toThrow(
       'Commit failed: Git did not finish within 1.5 s and was stopped. A hook of this ' +
         'repository, or commit signing, may be waiting for something. The last output was: ' +
         'waiting for the lint server',
     );
-    expect(isAlive(await hookRuns(repo))).toBe(false);
+    expect(isAlive(await hookRuns(repo, merging))).toBe(false);
     expect(snapshot(repo)).toEqual(before);
   });
 
@@ -1019,7 +1021,7 @@ describeOnPosix('quitting the app', () => {
     const repo = createRepo(base, 'merge commit');
     hangingHook(repo, 'pre-merge-commit', { in: repo.root });
     const merging = merge(repo).catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, merging);
     write(repo.root, 'README.md', 'edited meanwhile\n');
     await stopGitOperations();
     await merging;
@@ -1034,7 +1036,7 @@ describeOnPosix('quitting the app', () => {
     const before = snapshot(repo);
     hangingHook(repo, 'post-checkout', { in: repo.root });
     const merging = merge(repo).catch((err: unknown) => err);
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, merging);
     const waiting = commitAll(repo.worktree, 'More work').catch((err: unknown) => err);
     expect(gitOperationsRunning()).toBe(true);
     await stopGitOperations();
@@ -1050,7 +1052,7 @@ describeOnPosix('quitting the app', () => {
     const before = snapshot(repo);
     hangingFilter(repo, 'plan.txt', repo.root);
     const switching = checkoutBranch(repo.root, 'main').catch((err: unknown) => err);
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, switching);
     await stopGitOperations();
     expect(isAlive(pid)).toBe(false);
     expect(await switching).toMatchObject({ message: 'Cancelled.' });
@@ -1062,7 +1064,7 @@ describeOnPosix('quitting the app', () => {
     // Ignores the first signal, as a hook that cleans up may.
     hangingHook(repo, 'pre-commit', { in: repo.worktree, first: "trap '' TERM" });
     const committing = commitAll(repo.worktree, 'More work').catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, committing);
     const started = Date.now();
     await stopGitOperations(200);
     expect(Date.now() - started).toBeLessThan(2_000);
@@ -1084,7 +1086,7 @@ describeOnPosix('Commit all', () => {
     write(other, 'other.txt', 'other\n');
     hangingHook(repo, 'pre-commit', { in: other });
     const committing = commitAll(other, 'Other work');
-    await hookRuns(repo);
+    await hookRuns(repo, committing);
     await merge(repo);
     expect(git(repo.root, 'show', 'main:feature.txt')).toBe('work');
     expect(git(other, 'log', '-1', '--format=%s')).not.toBe('Other work');
@@ -1097,7 +1099,7 @@ describeOnPosix('Commit all', () => {
     const repo = createRepo(base);
     hangingHook(repo, 'pre-commit', { in: repo.root });
     const committing = commitAll(repo.root, 'Work on dev');
-    await hookRuns(repo);
+    await hookRuns(repo, committing);
     const merging = merge(repo).catch((err: unknown) => err);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(cancelGitOperations(repo.worktree)).toBe(true);
@@ -1116,7 +1118,7 @@ describeOnPosix('Commit all', () => {
     git(other, 'commit', '-qm', 'Other work');
     hangingHook(repo, 'pre-commit', { in: repo.worktree });
     const committing = commitAll(repo.worktree, 'More work');
-    await hookRuns(repo);
+    await hookRuns(repo, committing);
     const merging = merge(repo).catch((err: unknown) => err);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(cancelGitOperations(repo.worktree)).toBe(true);
@@ -1152,7 +1154,7 @@ describeOnPosix('Commit all', () => {
     hangingFilter(repo, 'draft.txt', repo.worktree, 1, 'clean');
     limit.ms = 1_500;
     const committing = commitAll(repo.worktree, 'More work').catch((err: unknown) => err);
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, committing);
     expect(await committing).toMatchObject({
       message: expect.stringContaining('Git did not finish within 1.5 s and was stopped.'),
     });

@@ -1,7 +1,7 @@
 // Handles task-creation requests from paired phones and agents. The remote HTTP server
 // and the MCP runtime (main process) forward them here so we can run the renderer's normal
 // createTask orchestration — the same path the desktop "New task" dialog uses —
-// and reply with the resulting task id. See electron/ipc/register.ts for the
+// and reply with the resulting task id. See electron/ipc/renderer-bridge.ts for the
 // main-side bridge.
 
 import { listenForMemoryChanges, taskMemoryContext } from './memory';
@@ -50,8 +50,8 @@ import { getVerifyCommand } from './verification';
 import { getPrChecks } from './pr-checks-state';
 import { loadFailedChecksPrompt } from './github';
 import { advanceKanbanCard } from './kanban';
-import { buildMergeReadiness, type MergeReadinessCheck } from '../components/merge-readiness';
-import { taskPrUrl } from '../components/pr-actions';
+import { buildMergeReadiness, type MergeReadinessCheck } from '../lib/merge-readiness';
+import { taskPrUrl } from './task-prs';
 import { parseGitHubUrl } from '../lib/github-url';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';

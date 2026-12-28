@@ -4,8 +4,8 @@
 // computation because it depends on reactive terminal/git/steps state; main
 // simply caches the latest snapshot and re-broadcasts it to connected phones.
 //
-// See electron/ipc/register.ts (Remote_UpdateTaskStatus handler) for the
-// main-side cache, and electron/remote/server.ts buildAgentList for how the
+// See electron/ipc/register-remote.ts (Remote_UpdateTaskStatus handler) for the
+// main-side cache, and electron/remote/agent-list.ts buildAgentList for how the
 // cached attention is attached to each RemoteAgent.
 
 import { projectChatDecision } from './project-chat-decision';
@@ -28,7 +28,7 @@ import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
 import { plainMarkdownText } from '../lib/plain-markdown';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import { boardLaneOf } from '../components/task-board-lanes';
+import { boardLaneOf } from './task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
   RemoteAttentionState,

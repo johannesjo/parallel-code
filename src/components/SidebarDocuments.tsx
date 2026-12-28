@@ -20,7 +20,7 @@ import { formatRelativeAge } from '../lib/relativeAge';
 import { store } from '../store/core';
 import { showNotification } from '../store/notification';
 import { setDocumentsCollapsed } from '../store/ui';
-import { boardNow, useBoardClock } from './board/task-state';
+import { boardNow, useBoardClock } from '../store/task-state';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { DocumentIcon, TrashIcon } from './icons';

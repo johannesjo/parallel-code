@@ -4,7 +4,7 @@ import { documentAgentTaskId } from '../documents/task-id';
 import type { TaskAttentionState } from '../store/taskStatus';
 import { DocumentIcon } from './icons';
 import { StatusDot } from './StatusDot';
-import { holdWorking } from './task-board-hold';
+import { holdWorking } from '../store/task-board-hold';
 
 /** The task glyph each state borrows: spinner, check, question or failure badge. */
 const ATTENTION: Partial<Record<DocWorkState, TaskAttentionState>> = {

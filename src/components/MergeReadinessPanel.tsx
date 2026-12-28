@@ -2,7 +2,7 @@ import { For, Show, type JSX } from 'solid-js';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { CheckIcon, CloseIcon } from './icons';
-import type { MergeReadinessCheck, MergeReadinessCheckStatus } from './merge-readiness';
+import type { MergeReadinessCheck, MergeReadinessCheckStatus } from '../lib/merge-readiness';
 
 function checkHelp(label: string): string | undefined {
   if (label === 'Merge safety') {

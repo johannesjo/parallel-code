@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MergeStatus, VerificationRun, WorktreeStatus } from '../ipc/types';
 import type { SubtaskVerification } from '../store/types';
 import { MergeReadinessPanel } from './MergeReadinessPanel';
-import { buildMergeReadiness, type MergeReadinessInput } from './merge-readiness';
+import { buildMergeReadiness, type MergeReadinessInput } from '../lib/merge-readiness';
 
 const cleanMergeStatus: MergeStatus = {
   main_ahead_count: 0,

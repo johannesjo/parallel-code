@@ -4,11 +4,12 @@ import { errMessage } from '../lib/log';
 import { countLabel } from '../lib/plural';
 import { bannerStyle, dialogButtonStyle, linkButtonStyle, theme } from '../lib/theme';
 import { getPrChecks, type PrChecksState } from '../store/store';
+import { taskPrUrl } from '../store/task-prs';
 import type { PrMergeMethod } from '../ipc/types';
 import type { Task } from '../store/types';
 import { GitHubLogInButton } from './GitHubLogInButton';
 import { CommentIcon, ToolsIcon } from './icons';
-import { PR_METHOD_LABELS, prIsBlocked, taskPrUrl, type FinishPr } from './pr-actions';
+import { PR_METHOD_LABELS, prIsBlocked, type FinishPr } from './pr-actions';
 
 interface FinishPrSectionProps {
   task: Task;
