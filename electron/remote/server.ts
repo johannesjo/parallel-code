@@ -1,153 +1,95 @@
-// electron/remote/server.ts
-
 import { createServer, type IncomingMessage, type ServerResponse } from 'http';
-import { existsSync, readFile, readFileSync, rmSync, statSync } from 'fs';
-import { join, resolve, relative, extname, isAbsolute, dirname } from 'path';
-import { WebSocketServer, WebSocket } from 'ws';
+import { existsSync, readFileSync, rmSync } from 'fs';
+import { dirname, join } from 'path';
+import { WebSocket, WebSocketServer } from 'ws';
 import {
+  createHash,
+  createHmac,
   randomBytes,
   randomInt,
   randomUUID,
   timingSafeEqual,
-  createHash,
-  createHmac,
 } from 'crypto';
-import { networkInterfaces, type NetworkInterfaceInfo } from 'os';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { warn } from '../log.js';
 import { createMobilePush, parsePushSubscription } from './push.js';
 import {
   deviceNameFromUserAgent,
-  parsePairedDevicesFile,
   type PairedDeviceInfo,
+  parsePairedDevicesFile,
   type StoredPairedDevice,
 } from './paired-devices.js';
 import {
-  writeToAgent,
-  resizeAgent,
-  setAgentRemoteSize,
-  scrollAgent,
+  getAgentCols,
+  getAgentMeta,
+  getAgentRows,
+  getAgentScrollback,
   killAgent,
+  onPtyEvent,
+  resizeAgent,
+  scrollAgent,
+  setAgentRemoteSize,
   subscribeToAgent,
   subscribeToAgentRendered,
   unsubscribeFromAgent,
-  getAgentScrollback,
-  getActiveAgentIds,
-  getAgentMeta,
-  getAgentCols,
-  getAgentRows,
-  onPtyEvent,
+  writeToAgent,
 } from '../ipc/pty.js';
 import {
-  MAX_PROJECT_CHAT_MESSAGE_CHARS,
-  parseClientMessage,
   type AddressesMessage,
-  type ServerMessage,
-  type RemoteAgent,
-  type RemoteAgentChoice,
-  type RemoteAttentionState,
-  type RemoteTaskContext,
-  type RemoteCloseResult,
-  type RemoteCloudHandoff,
-  type RemoteMergeReadiness,
-  type RemoteMergeResult,
-  type RemoteProjectChatMessage,
+  parseClientMessage,
   type RemoteProjectChatSendResult,
-  type RemoteTaskDiff,
-  type RemoteTaskFile,
-  type RemoteTaskImage,
+  type ServerMessage,
 } from './protocol.js';
-import {
-  createChatSubscriptions,
-  runRemoteChatAction,
-  type RemoteChatSource,
-} from './chat-bridge.js';
-import { parseMindMapUpdate, type MindMapDocument, type MindMapUpdate } from '../shared/mindmap.js';
+import { createChatSubscriptions, runRemoteChatAction } from './chat-bridge.js';
+import { parseMindMapUpdate } from '../shared/mindmap.js';
 import { parseReasoningUpdate } from '../shared/reasoning-feed.js';
-import { parseCanvasRequest, type CanvasRequest } from '../shared/canvas-view.js';
-import { parseAgentTourPayload, type AgentTourPayload } from '../shared/agent-tour.js';
-import {
-  CONFIDENCE_LIMITS,
-  parseConfidencePayload,
-  type ConfidencePayload,
-} from '../shared/task-confidence.js';
-import {
-  isGitHubAgentTaskId,
-  parseGitHubList,
-  type GitHubCustomList,
-} from '../shared/github-list.js';
-import {
-  DECISION_FLAG_LIMITS,
-  parseDecisionFlag,
-  type DecisionFlagInput,
-} from '../shared/project-chat-decision.js';
-import {
-  parseScheduleProposal,
-  SCHEDULE_PROPOSAL_LIMITS,
-  type ScheduleProposalInput,
-  type ScheduleProposalResult,
-} from '../shared/schedule-proposal.js';
-import {
-  DOCUMENT_AGENT_TASK_PREFIX,
-  isKanbanAgentTaskId,
-  kanbanAgentTaskId,
-} from '../shared/project-page-agents.js';
-import {
-  CARD_PUBLISH_MAX_BYTES,
-  parseCardPublishRequest,
-  type CardPublishRequest,
-} from '../shared/card-publish.js';
-import {
-  CARD_CONFIG_MAX_BYTES,
-  parseCardConfigChange,
-  type CardConfigChange,
-} from '../shared/card-config.js';
-import { PR_DRAFT_LIMITS, parsePrDraft, type PrDraft } from '../shared/pr-draft.js';
+import { parseCanvasRequest } from '../shared/canvas-view.js';
+import { parseAgentTourPayload } from '../shared/agent-tour.js';
+import { CONFIDENCE_LIMITS, parseConfidencePayload } from '../shared/task-confidence.js';
+import { isGitHubAgentTaskId, parseGitHubList } from '../shared/github-list.js';
+import { DECISION_FLAG_LIMITS, parseDecisionFlag } from '../shared/project-chat-decision.js';
+import { parseScheduleProposal, SCHEDULE_PROPOSAL_LIMITS } from '../shared/schedule-proposal.js';
+import { DOCUMENT_AGENT_TASK_PREFIX, isKanbanAgentTaskId } from '../shared/project-page-agents.js';
+import { CARD_PUBLISH_MAX_BYTES, parseCardPublishRequest } from '../shared/card-publish.js';
+import { CARD_CONFIG_MAX_BYTES, parseCardConfigChange } from '../shared/card-config.js';
+import { parsePrDraft, PR_DRAFT_LIMITS } from '../shared/pr-draft.js';
 import { FINISH_ITEMS_LIMITS, parseFinishItems } from '../shared/finish-items.js';
-import {
-  parseTaskSuggestionRequest,
-  TASK_SUGGESTION_LIMITS,
-  type TaskSuggestionRequest,
-  type TaskSuggestionResult,
-} from '../shared/task-suggestion.js';
-import {
-  parseVisualizationOffer,
-  VISUALIZATION_LIMITS,
-  type VisualizationOffer,
-  type VisualizationOfferResult,
-} from '../shared/visualization.js';
-import {
-  FINISH_REQUEST_LIMITS,
-  parseFinishRequest,
-  type FinishRequestInput,
-  type FinishRequestResult,
-} from '../shared/finish-request.js';
-import { MEMORY_LIMITS, parseMemoryProposal, type MemoryProposalInput } from '../shared/memory.js';
+import { parseTaskSuggestionRequest, TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
+import { parseVisualizationOffer, VISUALIZATION_LIMITS } from '../shared/visualization.js';
+import { FINISH_REQUEST_LIMITS, parseFinishRequest } from '../shared/finish-request.js';
+import { MEMORY_LIMITS, parseMemoryProposal } from '../shared/memory.js';
 import { LIBRARY_AGENT_LIMITS, parseLibraryAgentRequest } from '../shared/library.js';
-import type {
-  SessionCaller,
-  SessionCapabilities,
-  SessionRequest,
-} from '../shared/delegation-types.js';
-import type { ReasoningDocument } from '../shared/reasoning.js';
-import type { ReasoningUpdate } from '../shared/reasoning-state.js';
+import type { SessionCapabilities } from '../shared/delegation-types.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { validateBranchName } from '../mcp/validation.js';
 import type { ApiTaskDetail } from '../mcp/types.js';
 import { parseLandSelfInput } from '../mcp/land-self-input.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { CODEX_MODEL_PATTERN } from '../shared/ask-code-models.js';
+import { createAgentList, projectOfProjectChat } from './agent-list.js';
+import {
+  abortOnClientClose,
+  createJsonReply,
+  extractRawToken,
+  isBrowserOriginAllowed,
+  type JsonReply,
+  readJsonBody,
+  requestUrl,
+  SECURITY_HEADERS,
+} from './http-helpers.js';
+import { mcpLog } from './mcp-log.js';
+import { getNetworkIps, toFriendlyListenError } from './network-address.js';
+import { projectChatMessage, validateRestPrompt } from './prompt-text.js';
+import type {
+  MobileTaskRequest,
+  RemoteServer,
+  StartRemoteServerOptions,
+} from './server-options.js';
+import { serveStaticFile } from './static-files.js';
 
-// --- MCP log ring buffer ---
-export interface MCPLogEntry {
-  ts: number;
-  level: 'info' | 'error';
-  msg: string;
-}
+// electron/remote/server.ts
 
-const MAX_LOG_ENTRIES = 200;
 const REST_COORDINATOR_SENTINEL = 'api';
-const MAX_REST_PROMPT_BYTES = 16 * 1024;
 const MAX_NOTES_BYTES = 100 * 1024;
 /** Give the TUI a read of its own for a prefix keystroke before the paste lands. */
 const PREFIX_KEY_DELAY_MS = 50;
@@ -155,437 +97,6 @@ const PREFIX_KEY_DELAY_MS = 50;
 // short-lived PIN, which elevates it to a "paired" token allowed to create tasks.
 const PAIRING_PIN_TTL_MS = 5 * 60_000;
 const PAIRING_MAX_ATTEMPTS = 5;
-const mcpLogs: MCPLogEntry[] = [];
-
-function mcpLog(level: 'info' | 'error', msg: string): void {
-  const entry: MCPLogEntry = { ts: Date.now(), level, msg };
-  mcpLogs.push(entry);
-  if (mcpLogs.length > MAX_LOG_ENTRIES) mcpLogs.splice(0, mcpLogs.length - MAX_LOG_ENTRIES);
-  console.warn(`[MCP ${level}] ${msg}`);
-}
-
-function sanitizePromptText(prompt: string): string {
-  return (
-    prompt
-      // eslint-disable-next-line no-control-regex -- REST prompts are written to a PTY.
-      .replace(/[\x00-\x1f\x7f]/g, ' ')
-      .trim()
-  );
-}
-
-function validateRestPrompt(
-  value: unknown,
-  required: boolean,
-): string | undefined | { error: string } {
-  if (value === undefined) {
-    return required ? { error: 'prompt must be a non-empty string' } : undefined;
-  }
-  if (typeof value !== 'string')
-    return { error: required ? 'prompt must be a non-empty string' : 'prompt must be a string' };
-  const sanitized = sanitizePromptText(value);
-  if (!sanitized) return required ? { error: 'prompt must be a non-empty string' } : undefined;
-  if (Buffer.byteLength(sanitized, 'utf8') > MAX_REST_PROMPT_BYTES) {
-    return { error: `prompt must be ${MAX_REST_PROMPT_BYTES} bytes or fewer` };
-  }
-  return sanitized;
-}
-
-export function getMCPLogs(): MCPLogEntry[] {
-  return mcpLogs.slice();
-}
-
-interface OriginHeaders {
-  origin?: string;
-  host?: string;
-}
-
-/**
- * Browser clients send an `Origin` header on WebSocket upgrades and on
- * cross-site fetches; non-browser clients (the MCP coordinator client, curl)
- * send none. A page this server itself served has an Origin whose host equals
- * the request's `Host`; any other Origin is some other site — a tab open on
- * the LAN, a page that guessed the desktop's address — using the user's
- * browser to reach the server. WebSockets are exempt from the same-origin
- * policy, so without this a foreign page could at least open a socket and
- * probe. (Auth still needs the token, which lives in the SPA's own
- * localStorage and is unreadable cross-origin; that, not this check, is what
- * defeats DNS rebinding.) No Origin is allowed: the token still gates every
- * API route and socket.
- */
-export function isBrowserOriginAllowed(headers: OriginHeaders): boolean {
-  const origin = headers.origin;
-  if (origin === undefined) return true;
-  const host = headers.host;
-  if (!host) return false;
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    return false; // "null" (sandboxed/opaque origin) or garbage
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  return parsed.host.toLowerCase() === host.toLowerCase();
-}
-
-/**
- * Content-Security-Policy for the mobile SPA. The SPA is a Solid bundle with
- * inline `style` attributes, an xterm canvas, and one WebSocket back to this
- * server; nothing loads from anywhere else. Scripts are restricted to the
- * bundle so an injected string can never become code in the page that holds
- * the terminal token. The socket target is derived from the request's Host so
- * `connect-src` stays tight whichever IP the phone reached us on.
- */
-export function buildRemoteCsp(host: string | undefined): string {
-  // Host lands inside a header value: only accept hostname/IP/port characters
-  // so a crafted Host cannot append directives.
-  const safeHost = host && /^[A-Za-z0-9.\-:[\]]{1,255}$/.test(host) ? host : null;
-  const socketSources = safeHost ? ` ws://${safeHost} wss://${safeHost}` : '';
-  return [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data:",
-    `connect-src 'self'${socketSources}`,
-    "worker-src 'self' blob:",
-    "manifest-src 'self'",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'self'",
-  ].join('; ');
-}
-
-/**
- * Map a server `listen` error to a friendlier one for the UI, turning the
- * cryptic "listen EADDRINUSE 0.0.0.0:7777" into actionable text. Preserves
- * `.code` so the MCP free-port scan can still detect EADDRINUSE and retry.
- */
-export function toFriendlyListenError(
-  err: NodeJS.ErrnoException,
-  port: number,
-): NodeJS.ErrnoException {
-  if (err.code === 'EADDRINUSE') {
-    const friendly = new Error(
-      `Port ${port} is already in use — another Parallel Code instance may be running. ` +
-        `Close it or free the port, then try again.`,
-    ) as NodeJS.ErrnoException;
-    friendly.code = 'EADDRINUSE';
-    return friendly;
-  }
-  return err;
-}
-
-/** Strip the token query param before logging or displaying a server URL. */
-export function redactServerUrl(rawUrl: string): string {
-  try {
-    const u = new URL(rawUrl);
-    u.searchParams.delete('token');
-    return u.toString();
-  } catch {
-    return rawUrl;
-  }
-}
-
-const MIME: Record<string, string> = {
-  '.html': 'text/html',
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
-interface RemoteServer {
-  /** Stop transport; explicit desktop disconnect also revokes remembered phones. */
-  stop: (forgetDevices?: boolean) => Promise<void>;
-  registerCanvasAgent: (
-    taskId: string,
-    agentId: string,
-    isActive?: () => boolean,
-    session?: { sessionInstanceId: string; capabilities: SessionCapabilities },
-  ) => string;
-  unregisterCanvasAgent: (agentId: string) => void;
-  getSessionAgents: () => SessionCaller[];
-  hasCanvasAgents: () => boolean;
-  /** Move the listener to another interface; rejects and keeps the old one when the new
-   *  bind fails, or rejects with a dead handle (`listening` false) when neither binds. */
-  rebind: (host: string) => Promise<void>;
-  /** False once the handle has nothing listening and must be dropped by its owner. */
-  readonly listening: boolean;
-  /** Enable remembered phones only when the desktop explicitly enables remote access. */
-  enableRememberedDevices: (filePath: string) => void;
-  /**
-   * Revoke every phone credential, paired tokens and the QR code's view-only token,
-   * while the server keeps running for canvas agents.
-   */
-  forgetRememberedDevices: () => void;
-  /** Paired phones, oldest first, without credentials or anything derived from them. */
-  listPairedDevices: () => PairedDeviceInfo[];
-  /** Revoke one paired phone; false when no phone has this ID. */
-  revokePairedDevice: (id: string) => boolean;
-  /** The token a coordinator's agent authenticates with; it is valid only with that task ID. */
-  coordinatorTokenFor: (coordinatorTaskId: string) => string;
-  /** App-wide coordinator credential; main process only, never written into an agent config. */
-  token: string;
-  subtaskToken: string;
-  mobileToken: string;
-  port: number;
-  /** Mobile-scoped URL (embedded mobileToken). Safe to send to the renderer. */
-  url: string;
-  tailscaleUrl: string | null;
-  wifiUrl: string | null;
-  connectedClients: () => number;
-  /** The agents whose terminal or chat a connected phone has open. */
-  shownAgentIds: () => string[];
-  bindHost: string;
-  /** Mint a fresh pairing PIN (shown on the desktop) for a phone to enter. */
-  generatePairingPin: () => { pin: string; expiresAt: number };
-}
-
-/** A project the mobile "New task" screen can target. */
-export interface RemoteProject {
-  id: string;
-  name: string;
-  color?: string;
-  icon?: string;
-  /** The project the desktop last created a task in. */
-  lastUsed?: boolean;
-  agentName?: string;
-  /** Reasoning levels the project's agent takes; empty when it takes none. */
-  efforts?: readonly string[];
-  /** The level the agent's own arguments set, which "Default" keeps. */
-  configuredEffort?: string;
-}
-
-/** The task a paired phone asked for; agent, model and reasoning fall back to the desktop default. */
-export type MobileTaskRequest = {
-  projectId: string;
-  name: string;
-  prompt: string;
-  agentId?: string;
-  model?: string;
-  effort?: string;
-};
-
-/**
- * Host-only bridges for containers and VMs, which a phone can never reach. Case
- * matters: Windows' "vEthernet" adapters can carry the real LAN.
- */
-const VIRTUAL_INTERFACE =
-  /^(docker\d|br-|veth|virbr|vmnet|vboxnet|podman|cni|flannel|cali|lxcbr|lxdbr)/;
-/** 172.16.0.0/12: Docker's default pool, but also many office networks. */
-const PRIVATE_172 = /^172\.(1[6-9]|2\d|3[01])\./;
-
-/**
- * Pick the phone-reachable IPs (WiFi and Tailscale). `lan` lists every local
- * address: a desktop on Wi-Fi and Ethernet has one per interface, and the phone
- * needs the others when the one it saved goes away.
- */
-export function pickNetworkIps(nets: NodeJS.Dict<NetworkInterfaceInfo[]>): {
-  wifi: string | null;
-  tailscale: string | null;
-  lan: string[];
-} {
-  let tailscale: string | null = null;
-  const lan: string[] = [];
-  // Container networks can also sit on interfaces named otherwise (WSL's vEthernet,
-  // for one), so a 172.16/12 address comes last rather than first.
-  const lastResort: string[] = [];
-
-  for (const [name, addrs] of Object.entries(nets)) {
-    if (VIRTUAL_INTERFACE.test(name)) continue;
-    for (const addr of addrs ?? []) {
-      if (addr.family !== 'IPv4' || addr.internal) continue;
-      if (addr.address.startsWith('100.')) tailscale ??= addr.address;
-      else if (PRIVATE_172.test(addr.address)) lastResort.push(addr.address);
-      else lan.push(addr.address);
-    }
-  }
-  lan.push(...lastResort);
-
-  return { wifi: lan[0] ?? null, tailscale, lan };
-}
-
-function getNetworkIps(): { wifi: string | null; tailscale: string | null; lan: string[] } {
-  return pickNetworkIps(networkInterfaces());
-}
-
-/** Build the agent list, deduplicated by taskId (keeps main agent per task). */
-export function buildAgentList(
-  getTaskName: (taskId: string) => string,
-  getAgentStatus: (agentId: string) => {
-    status: 'running' | 'exited';
-    exitCode: number | null;
-    lastLine: string;
-  },
-  getTaskAttention: (taskId: string) => RemoteAttentionState,
-  getTaskContext?: (taskId: string) => RemoteTaskContext | undefined,
-  getCollapsedTaskIds?: () => string[],
-): RemoteAgent[] {
-  const byTask = new Map<string, RemoteAgent>();
-  for (const agentId of getActiveAgentIds()) {
-    const meta = getAgentMeta(agentId);
-    if (!meta) continue;
-    // Skip shell/sub-terminals — mobile should only show the main agent
-    if (meta.isShell) continue;
-    const info = getAgentStatus(agentId);
-    const agent: RemoteAgent = {
-      agentId,
-      taskId: meta.taskId,
-      taskName: getTaskName(meta.taskId),
-      status: info.status,
-      exitCode: info.exitCode,
-      lastLine: info.lastLine,
-      attention: getTaskAttention(meta.taskId),
-      ...getTaskContext?.(meta.taskId),
-    };
-    // Prefer running agents over exited ones for the same task
-    const existing = byTask.get(meta.taskId);
-    if (!existing || (agent.status === 'running' && existing.status !== 'running')) {
-      byTask.set(meta.taskId, agent);
-    }
-  }
-
-  if (getCollapsedTaskIds) {
-    for (const taskId of getCollapsedTaskIds()) {
-      const existing = byTask.get(taskId);
-      if (existing) {
-        existing.collapsed = true;
-      } else {
-        const ctx = getTaskContext?.(taskId);
-        byTask.set(taskId, {
-          agentId: `collapsed:${taskId}`,
-          taskId,
-          taskName: ctx?.taskName || getTaskName(taskId),
-          status: 'exited',
-          exitCode: null,
-          lastLine: ctx?.lastLine ?? '',
-          attention: getTaskAttention(taskId),
-          collapsed: true,
-          ...ctx,
-        });
-      }
-    }
-  }
-
-  return Array.from(byTask.values());
-}
-
-/**
- * Add the desktop's running chats. A chat stands in for its task's terminal
- * entry: the terminal only takes the conversation back by ending the chat.
- */
-function withChatAgents(
-  terminals: RemoteAgent[],
-  chats: ReturnType<RemoteChatSource['list']>,
-  describe: (taskId: string) => Omit<RemoteAgent, 'agentId' | 'taskId' | 'status' | 'exitCode'>,
-): RemoteAgent[] {
-  const chatTasks = new Set(chats.map((chat) => chat.taskId));
-  return [
-    ...terminals.filter((agent) => !chatTasks.has(agent.taskId)),
-    ...chats.map(({ agentId, taskId, status }) => ({
-      ...describe(taskId),
-      agentId,
-      taskId,
-      status,
-      exitCode: null,
-      kind: 'chat' as const,
-    })),
-  ];
-}
-
-/**
- * Add the tasks whose agent waits to be resumed. Such a task has no process, so
- * neither the terminals nor the chats list it, and it would vanish from the phone.
- */
-export function withSuspendedTasks(
-  agents: RemoteAgent[],
-  suspendedTaskIds: string[],
-  describe: (taskId: string) => Omit<RemoteAgent, 'agentId' | 'taskId' | 'status' | 'exitCode'>,
-): RemoteAgent[] {
-  // The desktop reports suspension a moment after the process list changes, so
-  // a task listed with a process has been resumed already.
-  const listed = new Set(agents.map((agent) => agent.taskId));
-  return [
-    ...agents,
-    ...suspendedTaskIds
-      .filter((taskId) => !listed.has(taskId))
-      .map((taskId) => ({
-        ...describe(taskId),
-        agentId: `suspended:${taskId}`,
-        taskId,
-        status: 'exited' as const,
-        exitCode: null,
-        suspended: true,
-      })),
-  ];
-}
-
-/** The project page agents that run beside the tasks and are not tasks themselves. */
-function isPageAgentTaskId(taskId: string): boolean {
-  return (
-    isGitHubAgentTaskId(taskId) ||
-    isKanbanAgentTaskId(taskId) ||
-    taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX)
-  );
-}
-
-/** The project of a Project chat task id, or undefined for any other task. */
-function projectOfProjectChat(taskId: string): string | undefined {
-  const projectId = taskId.slice(kanbanAgentTaskId('').length);
-  return isKanbanAgentTaskId(taskId) && projectId ? projectId : undefined;
-}
-
-/**
- * Pins each project's Project chat above the tasks and drops the other page
- * agents, which are not tasks: their sessions would otherwise show as tasks
- * named after their project. Project chat is listed while the desktop describes
- * it, which it does while that Project chat is in use.
- */
-export function withProjectChats(
-  agents: RemoteAgent[],
-  projectChatTaskIds: string[],
-  describe: (taskId: string) => Omit<RemoteAgent, 'agentId' | 'taskId' | 'status' | 'exitCode'>,
-): RemoteAgent[] {
-  const live = new Map(agents.map((agent) => [agent.taskId, agent]));
-  const chats: RemoteAgent[] = [];
-  for (const taskId of new Set(projectChatTaskIds)) {
-    const projectId = projectOfProjectChat(taskId);
-    if (!projectId) continue;
-    const session = live.get(taskId);
-    // Its own entry: no lane, and never minimized, since it is not on the board.
-    const { lane: _lane, collapsed: _collapsed, kind: _kind, ...context } = describe(taskId);
-    chats.push({
-      ...context,
-      agentId: session?.agentId ?? `project-chat:${taskId}`,
-      taskId,
-      status: session?.status ?? 'exited',
-      exitCode: session?.exitCode ?? null,
-      // A native chat has no terminal to stream, so the phone opens the conversation.
-      ...(session?.kind && { kind: session.kind }),
-      ...(session?.suspended && { suspended: true }),
-      projectChat: projectId,
-    });
-  }
-  return [...chats, ...agents.filter((agent) => !isPageAgentTaskId(agent.taskId))];
-}
-
-/** A phone's message to Project chat: line breaks kept, other control characters dropped. */
-function projectChatMessage(value: unknown): string | { error: string } {
-  if (typeof value !== 'string') return { error: 'text must be a non-empty string' };
-  const text = value
-    .replace(/\r\n?/g, '\n')
-    // eslint-disable-next-line no-control-regex -- written to Project chat's terminal.
-    .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, ' ')
-    .trim();
-  if (!text) return { error: 'text must be a non-empty string' };
-  if (text.length > MAX_PROJECT_CHAT_MESSAGE_CHARS)
-    return { error: `text must be ${MAX_PROJECT_CHAT_MESSAGE_CHARS} characters or fewer` };
-  return text;
-}
 
 /** The renderer's answer, as the phone may see it. */
 function projectChatSendResult(value: unknown): RemoteProjectChatSendResult {
@@ -596,7 +107,6 @@ function projectChatSendResult(value: unknown): RemoteProjectChatSendResult {
   };
 }
 
-/** Read and JSON-parse a request body with a hard size cap. */
 type CanvasOps = Pick<
   Parameters<typeof startRemoteServer>[0],
   | 'readMindMap'
@@ -827,73 +337,7 @@ function doneTokenMatches(req: IncomingMessage, expected: string | null | undefi
   );
 }
 
-/** Whether a phone UI path can be served; like existsSync, a failed stat means no. */
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function readJsonBody(
-  req: IncomingMessage,
-  maxBytes = 64 * 1024,
-): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooLarge = false;
-    req.on('data', (chunk: Buffer) => {
-      if (tooLarge) return;
-      size += chunk.length;
-      if (size > maxBytes) {
-        tooLarge = true;
-        // Reject but keep draining: destroying the socket here would tear down
-        // the connection before the caller's error reply (e.g. 413) can be
-        // written, and the client would see a reset instead of the response.
-        reject(new Error('Body too large'));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (tooLarge) return;
-      // Decode once from the full buffer so a multi-byte UTF-8 char split
-      // across chunk boundaries isn't corrupted (matters for non-ASCII prompts).
-      const data = Buffer.concat(chunks).toString('utf8');
-      let parsed: unknown;
-      try {
-        parsed = data ? JSON.parse(data) : {};
-      } catch {
-        reject(new Error('Invalid JSON request body'));
-        return;
-      }
-      // Every route reads named fields; `null` would throw on access and surface as a 500.
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        reject(new Error('Invalid JSON request body'));
-        return;
-      }
-      resolve(parsed as Record<string, unknown>);
-    });
-    req.on('error', reject);
-  });
-}
-
-export type JsonReply = (status: number, body: unknown) => void;
-
 type TokenClass = 'coordinator' | 'subtask' | 'mobile' | 'paired' | 'canvas';
-
-export function createJsonReply(
-  res: ServerResponse,
-  securityHeaders: Record<string, string>,
-): JsonReply {
-  return (status: number, body: unknown) => {
-    if (res.headersSent) return;
-    res.writeHead(status, { ...securityHeaders, 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(body));
-  };
-}
 
 export async function readCoordinatorBody(
   req: IncomingMessage,
@@ -940,15 +384,6 @@ interface CoordinatorRouteContext {
   hasMatchingDoneToken: (taskId: string) => boolean;
   /** Aborted when the client disconnects before the reply. */
   clientGone: AbortSignal;
-}
-
-/** Long-polls must release server-side waiters when the agent cancels the tool call. */
-function abortOnClientClose(res: ServerResponse): AbortSignal {
-  const controller = new AbortController();
-  res.on('close', () => {
-    if (!res.writableEnded) controller.abort();
-  });
-  return controller.signal;
 }
 
 /** Largest delay setTimeout accepts; larger values fire immediately. */
@@ -1301,168 +736,8 @@ const COORDINATOR_TASK_ROUTES: Array<{
   { subpath: null, method: 'DELETE', handler: handleCloseTask },
 ];
 
-export function startRemoteServer(opts: {
-  port: number;
-  host?: string;
-  staticDir: string;
-  getTaskName: (taskId: string) => string;
-  getAgentStatus: (agentId: string) => {
-    status: 'running' | 'exited';
-    exitCode: number | null;
-    lastLine: string;
-  };
-  getCoordinator: () => Coordinator | null;
-  isOrchestrationEnabled?: () => boolean;
-  callSessionTool?: (
-    caller: SessionRequest,
-    name: string,
-    params: Record<string, unknown>,
-  ) => Promise<unknown>;
-  /** List projects the mobile "New task" screen can target (renderer-backed). */
-  getProjects?: () => Promise<RemoteProject[]>;
-  /** List agents and models the mobile "New task" screen offers (renderer-backed). */
-  getAgentChoices?: () => Promise<RemoteAgentChoice[]>;
-  /** Create a top-level task on behalf of a paired phone (renderer-backed). */
-  createTaskFromMobile?: (req: MobileTaskRequest) => Promise<{ taskId: string }>;
-  readMindMap?: (taskId: string) => Promise<MindMapDocument>;
-  readReasoning?: (taskId: string) => Promise<ReasoningDocument>;
-  updateReasoning?: (taskId: string, update: ReasoningUpdate) => Promise<ReasoningDocument>;
-  updateMindMap?: (taskId: string, update: MindMapUpdate) => Promise<MindMapDocument>;
-  /** Open or focus a canvas view for the agent's own task, optionally at a node (renderer-backed). */
-  openCanvas?: (taskId: string, request: CanvasRequest) => Promise<void>;
-  /** Show a tour the agent wrote for its own task (renderer-backed). */
-  publishTour?: (taskId: string, payload: AgentTourPayload) => Promise<unknown>;
-  /** Show a confidence rating the agent published for its own task (renderer-backed). */
-  publishConfidence?: (taskId: string, payload: ConfidencePayload) => Promise<unknown>;
-  /** List the cards the agent may fill on its own task (renderer-backed). */
-  listCards?: (taskId: string) => Promise<unknown>;
-  /** Replace a card's values with what the agent published for its own task (renderer-backed). */
-  publishCard?: (taskId: string, request: CardPublishRequest) => Promise<unknown>;
-  /** Read every card definition for an agent that edits them (renderer-backed). */
-  readCardConfig?: (taskId: string) => Promise<unknown>;
-  /** Save or remove a card definition for an agent; some changes wait for the user (renderer-backed). */
-  changeCardConfig?: (taskId: string, change: CardConfigChange) => Promise<unknown>;
-  /** Fill the Create pull request dialog with a draft the agent wrote for its own task (renderer-backed). */
-  publishPrDraft?: (taskId: string, draft: PrDraft) => Promise<unknown>;
-  /** Store the loose ends the agent recorded for its own task's Finish dialog (renderer-backed). */
-  publishFinishItems?: (taskId: string, items: string[]) => Promise<unknown>;
-  /** Queue or withdraw a separate task the agent suggests from its own task (renderer-backed). */
-  changeTaskSuggestions?: (
-    taskId: string,
-    request: TaskSuggestionRequest,
-  ) => Promise<TaskSuggestionResult>;
-  /** Offer a page for Visualizations from the agent's own task; the user adds it (renderer-backed). */
-  offerVisualization?: (
-    taskId: string,
-    offer: VisualizationOffer,
-  ) => Promise<VisualizationOfferResult>;
-  /** Ask to finish the agent's own top-level task; the user merges from its card unless
-   *  they approved merging, in the chat or on the card (renderer-backed). */
-  requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
-  /** Mark Project chat as waiting for the user's decision (renderer-backed). */
-  flagDecision?: (
-    taskId: string,
-    input: DecisionFlagInput,
-  ) => Promise<{ ok: true; message: string }>;
-  /** Save a schedule Project chat proposes, off until the user turns it on (renderer-backed). */
-  proposeSchedule?: (
-    taskId: string,
-    input: ScheduleProposalInput,
-  ) => Promise<ScheduleProposalResult>;
-  /** Start, read or cancel a consult the agent asks another agent; the caller is its own agent. */
-  consult?: (taskId: string, agentId: string, body: unknown) => Promise<unknown>;
-  /** The active project memory the agent's task may see (renderer resolves the project). */
-  readMemory?: (taskId: string) => Promise<unknown>;
-  /** Propose a memory entry from the agent's task; the user reviews it in the app. */
-  proposeMemory?: (taskId: string, input: MemoryProposalInput) => Promise<unknown>;
-  /** Search the Library of the agent's own project (the renderer resolves the project). */
-  searchLibrary?: (taskId: string, input: { query: string; limit: number }) => Promise<unknown>;
-  /** Read one Library entry of the agent's own project; another project's id is not found. */
-  readLibrary?: (taskId: string, id: string) => Promise<unknown>;
-  /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
-  publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;
-  /** Read a task's notes (renderer-backed). */
-  getTaskNotes?: (taskId: string) => Promise<string>;
-  /** Read merge readiness for the phone's merge dialog (renderer-backed). */
-  getMergeReadiness?: (taskId: string) => Promise<RemoteMergeReadiness>;
-  /** The failed-checks prompt for a task's PR, or null when nothing failed (renderer-backed). */
-  getFixCiPrompt?: (taskId: string) => Promise<string | null>;
-  /** Send a phone-reviewed Fix CI prompt to the task's agent (renderer-backed). */
-  sendFixCiPrompt?: (taskId: string, prompt: string) => Promise<void>;
-  /** Whether a task can continue in a cloud session, with its default prompt (renderer-backed). */
-  getCloudHandoff?: (taskId: string) => Promise<RemoteCloudHandoff>;
-  /** Optionally push, then start a cloud session for a paired phone (renderer-backed). */
-  startCloudHandoff?: (req: {
-    taskId: string;
-    prompt: string;
-    push: boolean;
-    commit: boolean;
-  }) => Promise<void>;
-  /** Merge a task on behalf of a paired phone (renderer-backed). */
-  mergeTaskFromMobile?: (req: {
-    taskId: string;
-    squash: boolean;
-    cleanup: boolean;
-    setAside: boolean;
-  }) => Promise<RemoteMergeResult>;
-  /** Persist a task's notes (renderer-backed). */
-  setTaskNotes?: (taskId: string, notes: string) => Promise<void>;
-  /** Close a task (renderer-backed); unless `force`, refuses when work would be lost. */
-  closeTaskFromMobile?: (taskId: string, force: boolean) => Promise<RemoteCloseResult>;
-  /** A task's diff against its base branch (renderer-backed). */
-  getTaskDiff?: (taskId: string) => Promise<RemoteTaskDiff>;
-  /** An image in a task's folder as a data URL; refuses paths outside it. */
-  getTaskImage?: (taskId: string, filePath: string) => Promise<string>;
-  /** A text file in a task's folder; refuses paths outside it and files that hold secrets. */
-  getTaskFile?: (taskId: string, filePath: string) => Promise<RemoteTaskFile>;
-  /** The newest images in a task's folder (renderer-backed folder lookup). */
-  listTaskImages?: (taskId: string) => Promise<RemoteTaskImage[]>;
-  /** Renderer-derived task attention state (needs input, working, ready, …). */
-  getTaskAttention?: (taskId: string) => RemoteAttentionState;
-  getTaskContext?: (taskId: string) => RemoteTaskContext | undefined;
-  getCollapsedTaskIds?: () => string[];
-  /** Tasks whose agent was not started at launch and waits to be resumed. */
-  getSuspendedTaskIds?: () => string[];
-  /** The Project chat tasks the desktop describes, pinned above the tasks on phones. */
-  getProjectChatTaskIds?: () => string[];
-  /** Hand a paired phone's message to a project's Project chat (renderer-backed). */
-  sendToProjectChatFromMobile?: (
-    req: RemoteProjectChatMessage,
-  ) => Promise<RemoteProjectChatSendResult>;
-  /** The desktop's built-in chats; without it phones only see terminals. */
-  chats?: RemoteChatSource;
-  /** Ping interval for dropping silent sockets; tests shorten it. */
-  heartbeatMs?: number;
-}): Promise<RemoteServer> {
-  // Defensive default for the optional signature: every real caller wires
-  // attention via mobileTaskBridge, so 'idle' is only used if a future caller
-  // omits it.
-  const getTaskAttention: (taskId: string) => RemoteAttentionState =
-    opts.getTaskAttention ?? (() => 'idle');
-  const describeTask = (taskId: string) => ({
-    taskName: opts.getTaskName(taskId),
-    lastLine: '',
-    attention: getTaskAttention(taskId),
-    ...opts.getTaskContext?.(taskId),
-  });
-  const agentList = (): RemoteAgent[] => {
-    const withProcess = withChatAgents(
-      buildAgentList(
-        opts.getTaskName,
-        opts.getAgentStatus,
-        getTaskAttention,
-        opts.getTaskContext,
-        opts.getCollapsedTaskIds,
-      ),
-      opts.chats?.list() ?? [],
-      describeTask,
-    );
-    return withProjectChats(
-      withSuspendedTasks(withProcess, opts.getSuspendedTaskIds?.() ?? [], describeTask),
-      opts.getProjectChatTaskIds?.() ?? [],
-      describeTask,
-    );
-  };
+export function startRemoteServer(opts: StartRemoteServerOptions): Promise<RemoteServer> {
+  const agentList = createAgentList(opts);
   const token = randomBytes(24).toString('base64url');
   const subtaskToken = randomBytes(24).toString('base64url');
   // Rotated when phones are disconnected while canvas agents keep the server running.
@@ -1659,29 +934,6 @@ export function startRemoteServer(opts: {
     if (canvasOwner(candidate)) return 'canvas';
     return null;
   }
-
-  /**
-   * The request's path and query, or null when its target cannot be parsed
-   * (`//`, say), which would otherwise throw out of the handler before auth.
-   * Routing needs no Host, and a client can send any Host.
-   */
-  function requestUrl(req: IncomingMessage): URL | null {
-    try {
-      return new URL(req.url ?? '/', 'http://localhost');
-    } catch {
-      return null;
-    }
-  }
-
-  /** Query-string tokens leak into logs and history, so only the legacy WebSocket URL
-   *  handshake may use them; every /api/* route requires the Authorization header. */
-  function extractRawToken(req: IncomingMessage, allowQuery = false): string | null {
-    const auth = req.headers.authorization;
-    if (auth?.startsWith('Bearer ')) return auth.slice(7);
-    if (!allowQuery) return null;
-    return requestUrl(req)?.searchParams.get('token') ?? null;
-  }
-
   function classifyToken(req: IncomingMessage): TokenClass | null {
     return classifyCandidate(extractRawToken(req, true));
   }
@@ -1744,13 +996,6 @@ export function startRemoteServer(opts: {
     push.retainOwners();
     return { ok: true, token: pairedToken };
   }
-
-  const SECURITY_HEADERS: Record<string, string> = {
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
-    'Referrer-Policy': 'no-referrer',
-  };
-
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = requestUrl(req);
     if (!url) {
@@ -2626,71 +1871,7 @@ export function startRemoteServer(opts: {
       return;
     }
 
-    // --- Static file serving for mobile SPA (async) ---
-    const filePath = url.pathname === '/' ? '/index.html' : url.pathname;
-    const fullPath = resolve(opts.staticDir, filePath.replace(/^\/+/, ''));
-    const rel = relative(opts.staticDir, fullPath);
-    if (rel.startsWith('..') || isAbsolute(rel)) {
-      res.writeHead(400, SECURITY_HEADERS);
-      res.end('Bad request');
-      return;
-    }
-
-    const serveFile = (path: string, ct: string, cc: string) => {
-      // Electron streams ASAR entries through cached temporary extractions, which
-      // can disappear while the app is running. readFile reads the archive directly.
-      readFile(path, (error, data) => {
-        if (error) {
-          warn('remote', 'Failed to read phone UI asset', { code: error.code });
-          res.writeHead(500, {
-            ...SECURITY_HEADERS,
-            'Content-Type': 'text/plain; charset=utf-8',
-            'Cache-Control': 'no-store',
-          });
-          res.end('Unable to load the phone app. Restart Parallel Code and try again.');
-          return;
-        }
-        res.writeHead(200, {
-          ...SECURITY_HEADERS,
-          // The policy governs documents; assets only need to be served by one.
-          ...(ct.startsWith('text/html')
-            ? { 'Content-Security-Policy': buildRemoteCsp(req.headers.host) }
-            : {}),
-          'Content-Type': ct,
-          'Cache-Control': cc,
-        });
-        res.end(data);
-      });
-    };
-
-    if (!isFile(fullPath)) {
-      const indexPath = join(opts.staticDir, 'index.html');
-      // Only app routes fall back to the page. A missing asset, such as a hashed
-      // bundle from before an update, must fail: HTML in its place breaks the import.
-      if (!extname(fullPath) && existsSync(indexPath)) {
-        serveFile(indexPath, 'text/html', 'no-cache');
-        return;
-      }
-      res.writeHead(404, SECURITY_HEADERS);
-      res.end('Not found');
-      return;
-    }
-
-    const ext = extname(fullPath);
-    const contentType = MIME[ext] ?? 'application/octet-stream';
-    // HTML and the web manifest must revalidate so app/manifest changes reach
-    // already-installed PWA clients. Icons live at stable (non-content-hashed)
-    // URLs, so cache them briefly rather than immutably. Only Vite's hashed
-    // JS/CSS bundles are safe to pin immutable for a year.
-    let cacheControl: string;
-    if (ext === '.html' || ext === '.webmanifest' || filePath === '/sw.js') {
-      cacheControl = 'no-cache';
-    } else if (ext === '.png' || ext === '.svg' || ext === '.ico') {
-      cacheControl = 'public, max-age=86400';
-    } else {
-      cacheControl = 'public, max-age=31536000, immutable';
-    }
-    serveFile(fullPath, contentType, cacheControl);
+    serveStaticFile(req, res, url.pathname, opts.staticDir);
   });
 
   // --- WebSocket server ---

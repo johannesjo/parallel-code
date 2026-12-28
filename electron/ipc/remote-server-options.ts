@@ -7,7 +7,11 @@ import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-im
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import type { CardPublishRequest } from '../shared/card-publish.js';
-import { type MobileTaskRequest, type RemoteProject, startRemoteServer } from '../remote/server.js';
+import type {
+  MobileTaskRequest,
+  RemoteProject,
+  StartRemoteServerOptions,
+} from '../remote/server-options.js';
 import type {
   RemoteAgentChoice,
   RemoteAttentionState,
@@ -68,7 +72,7 @@ export interface RemoteServerOptionsDeps {
 /** Connects the phone server to the coordinator, agent chats and the renderer. */
 export function createRemoteServerOptions(
   deps: RemoteServerOptionsDeps,
-): () => Omit<Parameters<typeof startRemoteServer>[0], 'port' | 'host'> {
+): () => Omit<StartRemoteServerOptions, 'port' | 'host'> {
   const { callRenderer, mcp, consults, notifyMemoryChanged } = deps;
   const { taskNames, taskAttention, taskContext, suspendedTasks } = deps.status;
   const { delegation } = mcp;
