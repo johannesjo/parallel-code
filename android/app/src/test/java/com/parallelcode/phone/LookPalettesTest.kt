@@ -75,10 +75,10 @@ class LookPalettesTest {
 
     @Test
     fun defaultsMatchTheDesktopPerTone() {
-        assertEquals("parallel-code", LookPresets.defaultForDark().id)
-        assertEquals("obsidian-light", LookPresets.defaultForLight().id)
-        assertEquals("parallel-code", LookPresets.defaultFor(dark = true).id)
-        assertEquals("obsidian-light", LookPresets.defaultFor(dark = false).id)
+        assertEquals("clean", LookPresets.defaultForDark().id)
+        assertEquals("clean-light", LookPresets.defaultForLight().id)
+        assertEquals("clean", LookPresets.defaultFor(dark = true).id)
+        assertEquals("clean-light", LookPresets.defaultFor(dark = false).id)
     }
 
     @Test
@@ -88,8 +88,8 @@ class LookPalettesTest {
 
     @Test
     fun byIdFallsBackForUnknownId() {
-        assertEquals("parallel-code", LookPresets.byId("no-such-look").id)
-        assertEquals("obsidian-light", LookPresets.byId(null, LookPresets.defaultForLight()).id)
+        assertEquals("clean", LookPresets.byId("no-such-look").id)
+        assertEquals("clean-light", LookPresets.byId(null, LookPresets.defaultForLight()).id)
     }
 
     @Test

@@ -196,9 +196,9 @@ function createWindow(savedState: string | null) {
     ...windowChromeOptions(process.platform),
     resizable: true,
     // Paints until the renderer loads, avoiding a white flash. Matches the
-    // default Parallel Code background. shortcut: fixed colour, so light-theme users
+    // default Clean background. shortcut: fixed colour, so light-theme users
     // see a dark frame first; read the saved preset here if that matters.
-    backgroundColor: '#080c10',
+    backgroundColor: '#141414',
     webPreferences: {
       preload: path.join(__dirname, '..', 'electron', 'preload.cjs'),
       contextIsolation: true,

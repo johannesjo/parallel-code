@@ -38,12 +38,12 @@ describe('presetsForTone', () => {
 });
 
 describe('defaultPresetForTone', () => {
-  it('returns obsidian-light for light', () => {
-    expect(defaultPresetForTone('light')).toBe('obsidian-light');
+  it('returns clean-light for light', () => {
+    expect(defaultPresetForTone('light')).toBe('clean-light');
   });
 
-  it('returns parallel-code for dark', () => {
-    expect(defaultPresetForTone('dark')).toBe('parallel-code');
+  it('returns clean for dark', () => {
+    expect(defaultPresetForTone('dark')).toBe('clean');
   });
 });
 

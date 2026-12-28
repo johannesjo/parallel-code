@@ -157,7 +157,7 @@ export function presetsForTone(tone: 'light' | 'dark'): LookPresetOption[] {
 }
 
 export function defaultPresetForTone(tone: 'light' | 'dark'): LookPreset {
-  return tone === 'light' ? 'obsidian-light' : 'parallel-code';
+  return tone === 'light' ? 'clean-light' : 'clean';
 }
 
 /** True for built-in presets with a light background; false for unknown ids. */

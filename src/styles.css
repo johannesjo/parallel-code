@@ -106,9 +106,9 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
-  /* Painted before data-look is applied; matches the default Parallel Code
-     --bg and the BrowserWindow backgroundColor in electron/main.ts. */
-  background: #080c10;
+  /* Painted before data-look is applied; matches the default Clean --bg
+     and the BrowserWindow backgroundColor in electron/main.ts. */
+  background: #141414;
 }
 
 body {

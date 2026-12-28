@@ -2145,12 +2145,12 @@ describe('loadState theme persistence', () => {
     setStore('customAgents', []);
   });
 
-  it('defaults to dark mode with parallel-code/islands-light when no theme fields saved', async () => {
+  it('defaults to dark mode with clean/islands-light when no theme fields saved', async () => {
     mockInvoke.mockResolvedValueOnce(basePayload());
     await loadState();
 
     expect(store.appearanceMode).toBe('dark');
-    expect(store.darkThemePreset).toBe('parallel-code');
+    expect(store.darkThemePreset).toBe('clean');
     expect(store.lightThemePreset).toBe('islands-light');
     expect(store.darkThemeCustomId).toBeNull();
     expect(store.lightThemeCustomId).toBeNull();
@@ -2178,12 +2178,12 @@ describe('loadState theme persistence', () => {
     expect(store.darkThemePreset).toBe('classic');
   });
 
-  it('falls back to parallel-code for an invalid darkThemePreset', async () => {
+  it('falls back to clean for an invalid darkThemePreset', async () => {
     mockInvoke.mockResolvedValueOnce(
       basePayload({ appearanceMode: 'dark', darkThemePreset: 'not-a-theme' }),
     );
     await loadState();
-    expect(store.darkThemePreset).toBe('parallel-code');
+    expect(store.darkThemePreset).toBe('clean');
   });
 
   it.each(['dark', 'light', 'system'])(
@@ -2195,20 +2195,24 @@ describe('loadState theme persistence', () => {
     },
   );
 
-  it('keeps a saved Obsidian preference after the default changed', async () => {
-    setStore('darkThemePreset', 'obsidian');
-    setStore('themePreset', 'obsidian');
-    setStore('appearanceMode', 'dark');
-    mockInvoke.mockResolvedValueOnce(undefined);
-    await saveState();
-    const savedCall = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
-    const json = (savedCall?.[1] as { json: string }).json;
-    expect(JSON.parse(json).darkThemePreset).toBe('obsidian');
-    setStore('darkThemePreset', 'classic');
-    mockInvoke.mockResolvedValueOnce(json);
-    await loadState();
-    expect(store.darkThemePreset).toBe('obsidian');
-  });
+  // Both were the default once.
+  it.each(['obsidian', 'parallel-code'] as const)(
+    'keeps a saved %s dark theme after the default changed',
+    async (preset) => {
+      setStore('darkThemePreset', preset);
+      setStore('themePreset', preset);
+      setStore('appearanceMode', 'dark');
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await saveState();
+      const savedCall = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
+      const json = (savedCall?.[1] as { json: string }).json;
+      expect(JSON.parse(json).darkThemePreset).toBe(preset);
+      setStore('darkThemePreset', 'classic');
+      mockInvoke.mockResolvedValueOnce(json);
+      await loadState();
+      expect(store.darkThemePreset).toBe(preset);
+    },
+  );
 
   it('restores a valid lightThemePreset', async () => {
     mockInvoke.mockResolvedValueOnce(
@@ -2262,11 +2266,11 @@ describe('loadState theme persistence', () => {
     expect(store.darkThemePreset).toBe('classic');
   });
 
-  it('backward compat: invalid old themePreset leaves dark mode with parallel-code', async () => {
+  it('backward compat: invalid old themePreset leaves dark mode with clean', async () => {
     mockInvoke.mockResolvedValueOnce(basePayload({ themePreset: 'legacy-unknown' }));
     await loadState();
     expect(store.appearanceMode).toBe('dark');
-    expect(store.darkThemePreset).toBe('parallel-code');
+    expect(store.darkThemePreset).toBe('clean');
   });
 });
 

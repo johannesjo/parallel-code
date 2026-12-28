@@ -28,15 +28,15 @@ object LookPresets {
     val all: List<LookPalette> = ALL_LOOK_PALETTES
 
     /**
-     * The desktop's default for a tone, and this app's: Parallel Code in dark and
-     * Obsidian Light in light, matching `defaultPresetForTone` on the desktop.
+     * The desktop's default for a tone, and this app's: Clean in dark and
+     * Clean Light in light, matching `defaultPresetForTone` on the desktop.
      *
      * [byId] defaults to the dark default, so the light default passes its own
      * fallback rather than relying on that.
      */
-    fun defaultForDark(): LookPalette = byId(PRESET_PARALLEL_CODE, MISSING)
+    fun defaultForDark(): LookPalette = byId(PRESET_CLEAN, MISSING)
 
-    fun defaultForLight(): LookPalette = byId(PRESET_OBSIDIAN_LIGHT, MISSING)
+    fun defaultForLight(): LookPalette = byId(PRESET_CLEAN_LIGHT, MISSING)
 
     fun defaultFor(dark: Boolean): LookPalette = if (dark) defaultForDark() else defaultForLight()
 
@@ -63,6 +63,8 @@ object LookPresets {
     /** True when [id] names a preset this build knows. */
     fun isKnown(id: String?): Boolean = id != null && ALL_LOOK_PALETTES.any { it.id == id }
 
+    const val PRESET_CLEAN = "clean"
+    const val PRESET_CLEAN_LIGHT = "clean-light"
     const val PRESET_PARALLEL_CODE = "parallel-code"
     const val PRESET_OBSIDIAN = "obsidian"
     const val PRESET_OBSIDIAN_LIGHT = "obsidian-light"
