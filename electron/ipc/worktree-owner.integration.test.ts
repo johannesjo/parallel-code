@@ -138,6 +138,42 @@ describe('a worktree of another repository', () => {
     );
   });
 
+  it('keeps the branch of the same name when nothing is left of the other repository', async () => {
+    const { a, b, worktree } = relinked();
+    fs.renameSync(a, path.join(dir, 'moved'));
+
+    await expect(removeWorktree(b, 'task/one', true, worktree)).rejects.toThrow(
+      `No repository was found for the task's worktree (${worktree}), and its project (${b}) ` +
+        'does not list it as its own, so nothing was deleted. To take the task out of the app ' +
+        `and leave ${worktree} and its branch as they are, close it and choose “Remove from app”.`,
+    );
+    expect(branches(b)).toBe('main\ntask/one');
+
+    // Nothing to delete, so nothing to refuse.
+    await removeWorktree(b, 'task/one', false, worktree);
+    expect(branches(b)).toBe('main\ntask/one');
+  });
+
+  it.each([
+    ['with its branch', true],
+    ['without its branch', false],
+  ])('stays when its repository moved away from it, closed %s', async (_how, deleteBranch) => {
+    const a = makeRepo('a');
+    const b = makeRepo('b');
+    git(b, 'branch', 'task/one');
+    const worktree = path.join(dir, 'elsewhere');
+    git(a, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    const notes = path.join(worktree, 'notes.txt');
+    fs.writeFileSync(notes, 'mine\n');
+    fs.renameSync(a, path.join(dir, 'moved'));
+
+    await expect(removeWorktree(b, 'task/one', deleteBranch, worktree)).rejects.toThrow(
+      'does not list it as its own',
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+    expect(branches(b)).toBe('main\ntask/one');
+  });
+
   it('is left alone before the teardown script of the project runs in it', async () => {
     const { b, worktree, notes } = relinked();
     await expect(
@@ -191,6 +227,49 @@ describe('a worktree of the same repository', () => {
 
     expect(fs.existsSync(worktree)).toBe(false);
     expect(branches(moved)).toBe('main');
+  });
+
+  it.each([
+    ['is still where it was', 'elsewhere'],
+    ['moved along, and the task has its old place', 'a/.worktrees/task/one'],
+  ])('is deleted with its branch when the repository moved and it %s', async (_what, place) => {
+    const root = makeRepo('a');
+    const worktree = path.join(dir, place);
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(root, moved);
+
+    await removeWorktree(moved, 'task/one', true, worktree);
+
+    expect(fs.existsSync(worktree)).toBe(false);
+    expect(branches(moved)).toBe('main');
+  });
+
+  it.each([
+    ['the project', () => path.join(dir, 'a', '.worktrees', 'task', 'one')],
+    ['a folder outside the project', () => path.join(dir, 'elsewhere')],
+    ['a folder in another repository', () => path.join(makeRepo('outer'), 'elsewhere')],
+  ])('loses its branch when it is gone from %s', async (_where, place) => {
+    const root = makeRepo('a');
+    const worktree = place();
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    fs.rmSync(worktree, { recursive: true });
+
+    await removeWorktree(root, 'task/one', true, worktree);
+
+    expect(branches(root)).toBe('main');
+  });
+
+  it('is deleted with its branch when it is outside the project and has no .git file', async () => {
+    const root = makeRepo('a');
+    const worktree = path.join(dir, 'elsewhere');
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    fs.rmSync(path.join(worktree, '.git'));
+
+    await removeWorktree(root, 'task/one', true, worktree);
+
+    expect(fs.existsSync(worktree)).toBe(false);
+    expect(branches(root)).toBe('main');
   });
 
   it('is deleted when the project is reached through links', async () => {
@@ -260,6 +339,18 @@ it('deletes a folder that is in no repository', async () => {
   await removeWorktree(root, 'task/one', true, folder);
 
   expect(fs.existsSync(folder)).toBe(false);
+});
+
+it('keeps the branch of the same name when it deletes a folder that is in no repository', async () => {
+  const root = makeRepo('a');
+  git(root, 'branch', 'task/one');
+  const folder = path.join(dir, 'loose', 'one');
+  fs.mkdirSync(folder, { recursive: true });
+
+  await removeWorktree(root, 'task/one', true, folder);
+
+  expect(fs.existsSync(folder)).toBe(false);
+  expect(branches(root)).toBe('main\ntask/one');
 });
 
 /** Commits a file named after its text, and returns the commit. */

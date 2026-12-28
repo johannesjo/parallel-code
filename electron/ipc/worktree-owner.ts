@@ -8,8 +8,9 @@ import { commonGitDirOf, realOrResolved, sameOrInside } from './sandboxed-worktr
 import { commonDirAt, listedFolder, requireUnlocked } from './worktree-lock.js';
 
 /**
- * Refuses to delete a worktree that is locked, or that belongs to another repository than the one
- * at `repoRoot`: its files may be nowhere else, and a branch of the same name here is not its own.
+ * Refuses to delete a worktree that is locked, or that does not count as one of the repository at
+ * `repoRoot`: its files may be nowhere else, and a branch of the same name here is not its own.
+ * A loose folder may go, but the caller has to keep the branch then (`isLooseFolder`).
  */
 export async function requireRemovable(
   repoRoot: string,
@@ -18,10 +19,10 @@ export async function requireRemovable(
 ): Promise<void> {
   await requireUnlocked(repoRoot, worktreePath);
   if (!fs.existsSync(repoRoot) || !(deleteBranch || fs.existsSync(worktreePath))) return;
-  const other = await otherRepository(repoRoot, worktreePath);
-  if (other === null) return;
+  const foreign = await whyForeign(repoRoot, worktreePath);
+  if (foreign === null || isLooseFolder(repoRoot, worktreePath)) return;
   throw new Error(
-    `${belongsTo(other, repoRoot)}, so nothing was deleted. To take the task out of the app and ` +
+    `${foreign}, so nothing was deleted. To take the task out of the app and ` +
       `leave ${worktreePath} and its branch as they are, close it and choose “Remove from app”.`,
   );
 }
@@ -119,6 +120,17 @@ export async function otherRepository(
  */
 function repositoryOf(worktreePath: string): string | null {
   return usableCommonDir(worktreePath) ?? usableCommonDir(path.dirname(worktreePath));
+}
+
+/**
+ * Whether a folder is there that nothing connects to a repository, not even to one that is gone.
+ * It is no worktree, so a branch at `repoRoot` with the name of the task's need not be the task's.
+ */
+export function isLooseFolder(repoRoot: string, folder: string): boolean {
+  if (!fs.existsSync(folder) || repositoryOf(folder) !== null) return false;
+  if (fs.lstatSync(path.join(folder, '.git'), { throwIfNoEntry: false })) return false;
+  const commonDir = usableCommonDir(repoRoot);
+  return commonDir === null || !isListed(commonDir, folder);
 }
 
 /** Whether git still knows a worktree at that place, even if nothing is there any more. */

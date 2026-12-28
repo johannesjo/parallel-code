@@ -21,7 +21,7 @@ import {
   reclaimOwnership,
 } from './worktree-cleanup.js';
 import { requireUnlocked } from './worktree-lock.js';
-import { requireRemovable } from './worktree-owner.js';
+import { isLooseFolder, requireRemovable } from './worktree-owner.js';
 import { plainFs } from './plain-fs.js';
 import { removeFolder } from './remove-folder.js';
 import { forgetWorktreeFeeds } from './reasoning.js';
@@ -834,6 +834,7 @@ export async function removeWorktree(
 
   if (!fs.existsSync(repoRoot)) return;
   const requireAllowed = () => requireRemovable(repoRoot, worktreePath, deleteBranch);
+  const branchGoes = deleteBranch && !isLooseFolder(repoRoot, worktreePath);
 
   if (fs.existsSync(worktreePath)) {
     forgetWorktreeFeeds(worktreePath);
@@ -850,12 +851,11 @@ export async function removeWorktree(
     /* ignore */
   }
 
-  if (deleteBranch) {
+  if (branchGoes) {
     try {
       await exec('git', ['branch', '-D', '--', branchName], { cwd: repoRoot });
     } catch (e: unknown) {
-      const msg = String(e);
-      if (!msg.toLowerCase().includes('not found')) throw e;
+      if (!String(e).toLowerCase().includes('not found')) throw e;
     }
   }
 }
