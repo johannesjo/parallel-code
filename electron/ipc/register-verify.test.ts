@@ -1,11 +1,12 @@
 // The verify handler tells the renderer when a queued run gets its slot, and like the card
-// check handler starts nothing on a sub-task its coordinator is closing.
+// check and model card handlers starts nothing on a sub-task its coordinator is closing.
 import type { BrowserWindow } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerAllHandlers } from './register.js';
+import { askAboutCode } from './ask-code.js';
 import { IPC } from './channels.js';
 import type { CardCheckResult, VerificationRun } from './shared-types.js';
 import { Coordinator } from '../mcp/coordinator.js';
@@ -24,6 +25,10 @@ vi.mock('./mcp-runtime.js', async (importOriginal) => {
     }),
   };
 });
+vi.mock('./ask-code.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./ask-code.js')>()),
+  askAboutCode: vi.fn(),
+}));
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (
@@ -65,6 +70,7 @@ const startOf = (taskId: string) =>
 beforeEach(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'register-verify-')));
   send.mockClear();
+  vi.mocked(askAboutCode).mockClear();
   registerAllHandlers({
     on: vi.fn(),
     isDestroyed: () => false,
@@ -157,5 +163,43 @@ describe.skipIf(process.platform === 'win32')('while a coordinator closes a sub-
     coordinator.closingTaskIds.add('sub');
 
     expect((await verify('other', 'touch ran')).status).toBe('passed');
+  });
+});
+
+describe('a model request while a coordinator closes a sub-task', () => {
+  const ask = (taskId: string, purpose: string) =>
+    call(IPC.AskAboutCode, {
+      requestId: `${taskId}-${purpose}`,
+      purpose,
+      prompt: 'List the risks.',
+      cwd: dir,
+      provider: 'claude',
+      taskId,
+      onOutput: { __CHANNEL_ID__: 'ask-output' },
+    });
+
+  it('is refused for a card until the close ends', () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect(() => ask('sub', 'card')).toThrow('Not started: the task is being closed.');
+    expect(askAboutCode).not.toHaveBeenCalled();
+
+    // The task was kept, or its removal failed.
+    coordinator.closingTaskIds.delete('sub');
+    ask('sub', 'card');
+    expect(askAboutCode).toHaveBeenCalledOnce();
+  });
+
+  it("starts for another task's card and for what the user asks", () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    ask('other', 'card');
+    ask('sub', 'review');
+
+    expect(askAboutCode).toHaveBeenCalledTimes(2);
   });
 });

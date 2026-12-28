@@ -71,8 +71,8 @@ function clearTaskControlState(c: CoordinatorInternals, taskId: string): void {
   c.controlMap.delete(taskId);
 }
 
-/** Stops the task's check runs and agents, runs the project's teardown script,
- *  then deletes the worktree and branch. After a `merge` it fails with an
+/** Stops the task's check runs, card requests and agents, runs the project's teardown
+ *  script, then deletes the worktree and branch. After a `merge` it fails with an
  *  UnmergedWorkError when they hold work that is not in it. Resolves to what to
  *  tell the renderer with MCP_TaskClosed. */
 async function killAgentsAndDeleteWorktree(

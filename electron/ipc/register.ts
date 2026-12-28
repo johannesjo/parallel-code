@@ -98,7 +98,7 @@ import {
   suiteRunKey,
 } from './card-check.js';
 import { runScheduleCheck } from './schedule-check.js';
-import { closingVerificationRun } from '../shared/verification-run.js';
+import { CLOSING_RUN_MESSAGE, closingVerificationRun } from '../shared/verification-run.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
 import {
@@ -1856,6 +1856,9 @@ If you allow it, this agent session can start more tasks in that project until t
     assertOptionalString(args.envFile, 'envFile');
     assertOptionalString(args.projectId, 'projectId');
     assertOptionalString(args.taskId, 'taskId');
+    // A card asks on its own once the task's agents stop, and closing the task stops them.
+    if (args.purpose === 'card' && args.taskId && mcp.coordinator()?.isTaskClosing(args.taskId))
+      throw new Error(CLOSING_RUN_MESSAGE);
     askAboutCode(win, {
       purpose: args.purpose,
       requestId: args.requestId,

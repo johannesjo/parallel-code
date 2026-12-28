@@ -344,7 +344,8 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   /** Whether the task is being torn down. The renderer learns of that only at the end, so the
-   *  main process asks here before it starts a check run in the worktree. */
+   *  main process asks here before it starts a check run or a card's model request in the
+   *  worktree. */
   isTaskClosing(taskId: string): boolean {
     return this.closingTaskIds.has(taskId);
   }

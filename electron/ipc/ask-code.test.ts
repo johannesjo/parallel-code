@@ -59,6 +59,7 @@ import {
   runConsult,
 } from './ask-code.js';
 import { isStructuredPurpose, type AskCodePurpose } from './ask-code-purpose.js';
+import { cancelTaskRuns } from './card-check.js';
 import { loadEnvFile } from './env-file.js';
 import { getOwnedProcessRoots } from './process-owners.js';
 import { setProjectAgentEnv } from './project-env.js';
@@ -544,6 +545,79 @@ describe('askCodeEnv', () => {
     expect(options.env.CODEX_HOME).toBe('/work-codex');
     // The MCP servers to keep off are the ones of that home.
     expect(codexNoMcpServers).toHaveBeenCalledWith('codex', '/tmp', options.env);
+  });
+});
+
+describe('model requests of a task that is being closed', () => {
+  const started: string[] = [];
+  afterEach(() => {
+    for (const requestId of started.splice(0)) cancelAskAboutCode(requestId);
+  });
+
+  function ask(taskId: string, purpose: AskCodePurpose, provider: 'claude' | 'codex' = 'claude') {
+    const proc = mockProc();
+    const send = vi.fn();
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    const requestId = `${taskId}-${purpose}-${provider}`;
+    started.push(requestId);
+    askAboutCode(win, {
+      requestId,
+      channelId: 'test',
+      prompt: 'List the risks.',
+      cwd: '/repo/wt',
+      provider,
+      purpose,
+      taskId,
+    });
+    return { proc, sent: () => send.mock.calls.map(([, message]) => message) };
+  }
+  const close = (taskId: string) =>
+    cancelTaskRuns({ cancel: () => false, cancelPrefix: () => false }, taskId);
+  const STOPPED = [
+    { type: 'error', text: 'Stopped: the task is being closed.' },
+    { type: 'done', exitCode: 1 },
+  ];
+
+  it('stops a card request and says why, whatever the CLI prints', () => {
+    const { proc, sent } = ask('t1', 'card');
+
+    close('t1');
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(sent().slice(0, 2)).toEqual(STOPPED);
+  });
+
+  it('never starts Codex for a card that is stopped while it is asked for its flags', async () => {
+    const { sent } = ask('t1', 'card', 'codex');
+
+    close('t1');
+    await codexAnswered();
+
+    expect(spawn).not.toHaveBeenCalled();
+    expect(sent().slice(0, 2)).toEqual(STOPPED);
+  });
+
+  it("leaves other tasks' cards and the task's other requests running", () => {
+    const others = [ask('t10', 'card'), ask('t1', 'review')];
+
+    close('t1');
+
+    for (const { proc, sent } of others) {
+      expect(proc.kill).not.toHaveBeenCalled();
+      expect(sent()).toEqual([]);
+    }
+  });
+
+  it('adds nothing to a card request that has answered', () => {
+    const { proc, sent } = ask('t1', 'card');
+    proc.stdout.emit('data', Buffer.from('{}'));
+    proc.emit('close', 0);
+    const answered = sent();
+
+    close('t1');
+
+    expect(answered).toContainEqual({ type: 'done', exitCode: 0 });
+    expect(sent()).toEqual(answered);
   });
 });
 
