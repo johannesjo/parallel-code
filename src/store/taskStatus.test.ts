@@ -130,7 +130,7 @@ import {
 import { getTaskActivityTooltip, isTaskTerminalAsking, isTaskTerminalBusy } from './taskStatus';
 import { canvasActivationInput } from './canvas-activation';
 import { activationBlocker } from '../investigation/live-activation';
-import { activityLine } from '../components/board/task-state';
+import { activityLine } from './task-state';
 import type { Task } from './types';
 
 const CLAUDE_DECLINE_FOCUSED_TRUST_DIALOG = [

@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 vi.mock('../store/tasks', () => ({ createTask: mocks.createTask, sendPrompt: mocks.sendPrompt }));
-vi.mock('../components/board/task-state', () => ({ openTask: mocks.showTask }));
+vi.mock('../store/task-state', () => ({ openTask: mocks.showTask }));
 vi.mock('../store/task-review', () => ({
   canFinish: mocks.canFinish,
   openTaskReview: mocks.openTaskReview,

@@ -25,11 +25,11 @@ import {
 } from './BoardProjectChat';
 import { FeatureHint } from './FeatureHint';
 import { ChevronDownIcon } from './icons';
-import { useBoardClock } from './board/task-state';
+import { useBoardClock } from '../store/task-state';
 import { TaskBoardCard } from './TaskBoardCard';
 import { IdeasLane } from './TaskBoardIdeasLane';
 import { TerminalsLane, boardDocs, boardTerminals } from './TaskBoardTerminals';
-import { forgetWorkingHolds } from './task-board-hold';
+import { forgetWorkingHolds } from '../store/task-board-hold';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { useCardMotion } from './task-board-motion';
 import {
@@ -37,7 +37,7 @@ import {
   boardTasks,
   headingParentAt,
   type BoardLane as LaneData,
-} from './task-board-lanes';
+} from '../store/task-board-lanes';
 import {
   BOARD_KEY_MOVES,
   boardHasFocus,

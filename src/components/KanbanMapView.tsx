@@ -6,7 +6,7 @@ import { boardToMap, type KanbanMapGrouping } from '../lib/kanban-map';
 import type { KanbanBoard, KanbanCardRef } from '../lib/kanban';
 import { SparkleIcon } from './icons';
 import { urgentTask } from './KanbanCard';
-import { stateLabel } from './board/task-state';
+import { stateLabel } from '../store/task-state';
 import { openBeside } from './board/TaskStatus';
 // The map reuses the mind map editor's stage, hint and idea styling.
 import '../mindmap/editor.css';

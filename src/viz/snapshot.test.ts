@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CardTaskState } from '../components/board/task-state';
+import type { CardTaskState } from '../store/task-state';
 import { buildVizSnapshot, type VizSource } from './snapshot';
 
 function source(states: Record<string, CardTaskState>): VizSource {

@@ -1,20 +1,20 @@
 // What a thread's row says under its name, in the Open tasks list and on the phone.
 
 import { plainMarkdownLine } from '../lib/plain-markdown';
-import { latestAgentMessage } from '../store/agent-message';
-import { finishRequest } from '../store/finish-request-state';
-import { hasOpenFeedback } from '../store/pr-follow-up';
-import type { ThreadUpdate } from '../store/project-catch-up';
-import { taskPlanView } from '../store/task-plan';
-import { threadPlace } from '../store/thread-sections';
-import type { Task } from '../store/types';
+import { latestAgentMessage } from './agent-message';
+import { finishRequest } from './finish-request-state';
+import { hasOpenFeedback } from './pr-follow-up';
+import type { ThreadUpdate } from './project-catch-up';
+import { taskPlanView } from './task-plan';
+import { threadPlace } from './thread-sections';
+import type { Task } from './types';
 import {
   activityLine,
   cardTaskState,
   firstLine,
   stateLabel,
   type CardTaskState,
-} from './board/task-state';
+} from './task-state';
 
 /**
  * One line on the thread: the plan step in progress while it works, else what

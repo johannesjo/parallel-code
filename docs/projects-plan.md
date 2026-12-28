@@ -171,7 +171,7 @@ A clean result means git can combine the text, not that the combined code works:
 
 A project-wide view (all pairs, a suggested merge order) is also deferred. If added, recompute when a task's polled git status reports a new `head_sha` (`electron/ipc/git.ts:812`); the turn watcher is not a commit signal (it runs only for tasks with diff-reading cards and detects finished turns, `src/store/turn-watcher.ts:41-45`).
 
-New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?, candidates: [{ taskId, branch, worktreePath? }] }` returning `{ status: 'ok' | 'unknown', reason?, impacts: [{ taskId, newConflicts: string[], uncommittedOverlap: string[], unknown? }] }`. The renderer picks the candidates (`src/components/merge-impact.ts`: other open worktree tasks of the project, no sub-tasks, on the same base, at most 30) and the main process validates every branch and path (`electron/ipc/git-merge-impact.ts`).
+New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?, candidates: [{ taskId, branch, worktreePath? }] }` returning `{ status: 'ok' | 'unknown', reason?, impacts: [{ taskId, newConflicts: string[], uncommittedOverlap: string[], unknown? }] }`. The renderer picks the candidates (`src/lib/merge-impact.ts`: other open worktree tasks of the project, no sub-tasks, on the same base, at most 30) and the main process validates every branch and path (`electron/ipc/git-merge-impact.ts`).
 
 ### Tests (git integration)
 

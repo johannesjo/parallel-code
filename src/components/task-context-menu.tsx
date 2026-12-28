@@ -18,8 +18,7 @@ import {
   SparkleIcon,
   UndoIcon,
 } from './icons';
-import { taskPrUrl } from './pr-actions';
-import { taskLinkedPrUrl } from '../store/task-prs';
+import { taskLinkedPrUrl, taskPrUrl } from '../store/task-prs';
 import { laterMenuItems } from './task-later-menu';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { claudeAiActions } from './claude-ai-actions';

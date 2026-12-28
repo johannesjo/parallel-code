@@ -12,7 +12,7 @@ import {
   knownMainBranch,
   mergeImpactCandidates,
   type MergeImpactCheck,
-} from './merge-impact';
+} from '../lib/merge-impact';
 
 const notChecked = (count: number) =>
   `${count} more open task${count === 1 ? ' was' : 's were'} not checked.`;

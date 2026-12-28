@@ -5,8 +5,8 @@
 
 import { quotableText } from '../../electron/shared/memory';
 import { coordinatorFollows } from '../../electron/shared/project-page-agents';
-import { checkMergeImpact, mergeImpactCandidates } from '../components/merge-impact';
-import { taskPrUrl } from '../components/pr-actions';
+import { checkMergeImpact, mergeImpactCandidates } from '../lib/merge-impact';
+import { taskPrUrl } from './task-prs';
 import { store } from './core';
 import { getProject } from './projects';
 

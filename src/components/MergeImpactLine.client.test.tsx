@@ -7,7 +7,7 @@ import type { MergeImpactResult } from '../../electron/ipc/shared-types';
 import { setStore } from '../store/core';
 import type { Task } from '../store/types';
 import { MergeImpactLine } from './MergeImpactLine';
-import { describeImpact, impactTitle, mergeImpactCandidates } from './merge-impact';
+import { describeImpact, impactTitle, mergeImpactCandidates } from '../lib/merge-impact';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));

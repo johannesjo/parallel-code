@@ -16,7 +16,7 @@ import { projectThreadId } from '../store/project-thread-view';
 import { taskPrUrl } from '../store/task-prs';
 import { setThreadNews, threadNews } from '../store/thread-news';
 import type { Task } from '../store/types';
-import { checkMergeImpact, mergeImpactCandidates } from './merge-impact';
+import { checkMergeImpact, mergeImpactCandidates } from '../lib/merge-impact';
 
 function TaskLink(props: { task: Task }) {
   return (

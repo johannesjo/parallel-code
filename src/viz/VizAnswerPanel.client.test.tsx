@@ -5,7 +5,7 @@ import { render } from 'solid-js/web';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChatRequest } from '../../electron/shared/agent-chat-types';
 import { parsePromptMenu } from '../../electron/shared/prompt-menu';
-import { openTask } from '../components/board/task-state';
+import { openTask } from '../store/task-state';
 import { _resetForTests, popDialog, pushDialog } from '../lib/dialog-stack';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
@@ -16,8 +16,8 @@ import { VizAnswerPanel } from './VizAnswerPanel';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 vi.mock('../store/tasks', () => ({ sendPrompt: vi.fn(async () => undefined) }));
-vi.mock('../components/board/task-state', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../components/board/task-state')>()),
+vi.mock('../store/task-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/task-state')>()),
   openTask: vi.fn(),
 }));
 // Which tasks wait comes from terminal output and hooks, too far removed to drive here.

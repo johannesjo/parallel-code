@@ -23,7 +23,7 @@ vi.mock('./projects', async () => {
   const { store } = await import('./core');
   return { isPlannableProject: (id: string) => store.projects.some((p) => p.id === id) };
 });
-vi.mock('../components/task-board-lanes', () => ({
+vi.mock('./task-board-lanes', () => ({
   boardTaskState: () => 'idle',
   boardLaneOf: () => 'working',
   boardLaneTitle: () => 'Working',

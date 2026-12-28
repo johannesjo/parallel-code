@@ -53,6 +53,16 @@ module.exports = {
       to: { path: '^src/(components|store|lib)/' },
     },
     {
+      name: 'no-store-importing-components',
+      severity: 'error',
+      comment:
+        'The store must not import components. ' +
+        'Logic that both need belongs in src/store/ or src/lib/.',
+      // Component tests may render what shows the state they check.
+      from: { path: '^src/store/', pathNot: '\\.test\\.tsx?$' },
+      to: { path: '^src/components/' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment:

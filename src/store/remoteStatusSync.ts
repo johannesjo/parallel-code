@@ -28,7 +28,7 @@ import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
 import { plainMarkdownText } from '../lib/plain-markdown';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import { boardLaneOf } from '../components/task-board-lanes';
+import { boardLaneOf } from './task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
   RemoteAttentionState,

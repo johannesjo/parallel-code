@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, produce } from 'solid-js/store';
-import type { CardTaskState } from '../components/board/task-state';
+import type { CardTaskState } from './task-state';
 import { setStore, store } from './core';
 import { removePrChecks, setPrChecks, type PrChecksState } from './pr-checks-state';
 import { setPrFollowUp } from './pr-follow-up';
@@ -23,7 +23,7 @@ const states = vi.hoisted(() => ({ get: (_id: string): string => 'idle' }));
 const lastMessage = vi.hoisted(() => ({ text: '', isReply: false }));
 vi.mock('./agent-message', () => ({ latestAgentMessage: () => lastMessage }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
-vi.mock('../components/task-board-lanes', () => ({
+vi.mock('./task-board-lanes', () => ({
   boardTaskState: (task: { id: string }) => states.get(task.id),
   boardLaneOf: () => 'working',
   boardLaneTitle: () => 'Working',

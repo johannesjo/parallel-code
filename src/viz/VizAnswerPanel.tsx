@@ -1,5 +1,5 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
-import { openTask } from '../components/board/task-state';
+import { openTask } from '../store/task-state';
 import { ChatRequests } from '../components/chat/ChatRequests';
 import { CloseIcon } from '../components/icons';
 import { nextWaitingTaskId, PeekBody } from '../components/PromptPeek';

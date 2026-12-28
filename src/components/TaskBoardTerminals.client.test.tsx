@@ -8,7 +8,7 @@ import type { Task } from '../store/types';
 import { setBoardQuery } from './BoardSearch';
 import { openBesideBoard } from '../store/board-side-panel';
 import { TaskBoard } from './TaskBoard';
-import { WORKING_HOLD_MS } from './task-board-hold';
+import { WORKING_HOLD_MS } from '../store/task-board-hold';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
 

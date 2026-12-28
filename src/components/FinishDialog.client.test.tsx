@@ -254,7 +254,7 @@ vi.mock('./DiffViewerDialog', async () => {
     ),
   };
 });
-vi.mock('./merge-readiness', () => ({ buildMergeReadiness: () => ({ checks: [] }) }));
+vi.mock('../lib/merge-readiness', () => ({ buildMergeReadiness: () => ({ checks: [] }) }));
 vi.mock('../lib/theme', () => ({
   theme: {},
   bannerStyle: () => ({}),
