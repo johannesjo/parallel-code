@@ -4030,6 +4030,13 @@ html:is(
   transition: rotate var(--motion-fast) var(--ease-out);
 }
 
+.project-select > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .project-select:open::picker-icon,
 .project-select[aria-expanded='true'] > svg {
   rotate: 180deg;

@@ -16,7 +16,11 @@ export const codexModels = models;
  * result instead of re-reading it on each open.
  */
 export function loadCodexModels(): void {
-  if (requested) return;
+  if (!requested) refreshCodexModels();
+}
+
+/** Asks again, for a view that names the default: the user may have changed it in the CLI. */
+export function refreshCodexModels(): void {
   requested = true;
   invoke<CodexModelChoice[]>(IPC.ListCodexModels)
     .then((list) => setModels(Array.isArray(list) ? list : []))

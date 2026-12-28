@@ -1240,9 +1240,16 @@ function submitTask(id: string): void {
     ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 }
 
+function shownModel(): (string | null | undefined)[] {
+  return ['Task model', 'Task reasoning'].map(
+    (label) => host.querySelector(`button[aria-label^="${label}"]`)?.textContent,
+  );
+}
+
 function pickMenuRow(group: string, label: string): void {
-  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label^="Task model"]');
-  if (!trigger) throw new Error('Missing task model menu');
+  const menu = group === 'Reasoning' ? 'Task reasoning' : 'Task model';
+  const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label^="${menu}"]`);
+  if (!trigger) throw new Error(`Missing ${menu} menu`);
   trigger.click();
   const row = [
     ...document.querySelectorAll<HTMLButtonElement>(
@@ -1259,7 +1266,7 @@ it('launches the task with the model and reasoning level picked for it', async (
   );
   pickMenuRow('Claude Code', 'opus');
   pickMenuRow('Reasoning', 'High');
-  expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe('opus · High');
+  expect(shownModel()).toEqual(['opus', 'High']);
   submitTask('picked');
   await vi.waitFor(() => expect(store.tasks.picked).toBeDefined());
   const args = store.agents[store.tasks.picked.agentIds[0]].def.args;
@@ -1268,9 +1275,9 @@ it('launches the task with the model and reasoning level picked for it', async (
 });
 
 it.each([
-  ['agent', 'haiku · Low', ['--model', 'haiku', '--effort', 'low']],
+  ['agent', ['haiku', 'Low'], ['--model', 'haiku', '--effort', 'low']],
   // Picked for an agent this form does not offer, so its own agent runs with its default.
-  ['gone', 'Default model', []],
+  ['gone', ['Default model', 'Default'], []],
 ])(
   'opens with the model of the card it was opened from, picked for %s',
   async (agentId, shown, args) => {
@@ -1285,7 +1292,7 @@ it.each([
     await vi.waitFor(() =>
       expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
     );
-    expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe(shown);
+    expect(shownModel()).toEqual(shown);
     submitTask('carried');
     await vi.waitFor(() => expect(store.tasks.carried).toBeDefined());
     expect(store.agents[store.tasks.carried.agentIds[0]].def.args).toEqual(args);
@@ -1356,7 +1363,7 @@ it('brings the picked model and an unticked extra-folders box back with a set-as
     dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
     openAdvanced();
     expect(checkbox('Extra folders: web').checked).toBe(false);
-    expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe('haiku · Low');
+    expect(shownModel()).toEqual(['haiku', 'Low']);
   } finally {
     setStore({ boardView: false, boardPeek: false });
   }
@@ -1385,7 +1392,7 @@ it('leaves the agent args alone while the model stays on its default', async () 
   await vi.waitFor(() =>
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
   );
-  expect(host.querySelector('button[aria-label^="Task model"]')?.textContent).toBe('Default model');
+  expect(shownModel()).toEqual(['Default model', 'Default']);
   submitTask('plain');
   await vi.waitFor(() => expect(store.tasks.plain).toBeDefined());
   expect(store.agents[store.tasks.plain.agentIds[0]].def.args).toEqual([]);
@@ -1399,7 +1406,7 @@ it('offers no model for an agent that does not take one', async () => {
   await vi.waitFor(() =>
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
   );
-  expect(host.querySelector('button[aria-label^="Task model"]')).toBeNull();
+  expect(shownModel()).toEqual([undefined, undefined]);
   // The field keeps its place, so switching agents moves nothing below it.
   expect(host.textContent).toContain('Agent uses its own model setting');
   // Nothing to focus there: as a stop it would trap keyboard navigation between fields.

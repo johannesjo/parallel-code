@@ -110,6 +110,18 @@ export function restoreModelChoice(
   return modelOk && effortOk ? { model: model as string, effort: effort as string } : undefined;
 }
 
+/** The full model id and reasoning level Claude Code would start with; no level is empty. */
+export type ClaudeLaunchModel = ModelChoice;
+
+/** "Opus 5.6" for `claude-opus-5-6`; an id of another shape, such as a gateway's, stays as it is. */
+export function claudeModelName(id: string): string {
+  const [, family, major, minor] =
+    /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[\w+\])?$/.exec(id) ?? [];
+  if (!family) return id;
+  const version = minor ? `${major}.${minor}` : major;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${version}`;
+}
+
 /** Guards a chat model id before it becomes a CLI argument; full ids come from agents' own args. */
 export function isChatModelId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][\w.[\]-]{0,99}$/.test(value);

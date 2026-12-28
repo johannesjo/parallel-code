@@ -242,6 +242,7 @@ import {
   type AskCodeProvider,
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
+import { readClaudeLaunchModel } from './claude-launch-model.js';
 import { getSystemMonospaceFonts } from './system-fonts.js';
 import { fetchClaudeUsage, requestClaudeUsageReport } from './claude-usage.js';
 import { fetchCodexUsage } from './codex-usage.js';
@@ -1901,6 +1902,21 @@ If you allow it, this agent session can start more tasks in that project until t
   });
 
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
+
+  ipcMain.handle(IPC.ReadClaudeLaunchModel, (_e, args) => {
+    assertString(args.command, 'command');
+    validatePath(args.cwd, 'cwd');
+    if (args.model !== undefined && !isChatModelId(args.model)) throw new Error('Invalid model');
+    assertOptionalString(args.envFile, 'envFile');
+    assertOptionalString(args.projectId, 'projectId');
+    return readClaudeLaunchModel({
+      command: args.command,
+      cwd: args.cwd,
+      model: args.model,
+      envFile: args.envFile,
+      projectId: args.projectId,
+    });
+  });
 
   registerDocumentHandlers(win);
   registerProjectDataHandlers(notifyMemoryChanged);

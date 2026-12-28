@@ -98,7 +98,7 @@ import { splitIncludeSelection } from '../lib/worktree-includes';
 import { theme, sectionLabelStyle, bannerStyle } from '../lib/theme';
 import { isMac } from '../lib/platform';
 import { AgentSelector } from './AgentSelector';
-import { NewTaskModelPicker } from './NewTaskModelPicker';
+import { NewTaskModelFields } from './NewTaskModelFields';
 import { modelProvider } from '../lib/agent-args';
 import { reviewerWithModel, withBrowserAccess } from '../lib/agent-handoff';
 import { extraFolderName, supportsExtraFolders } from '../lib/extra-folders';
@@ -1614,28 +1614,28 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
 
           {/* Stays in place for agents without a model choice, so switching agents
           moves nothing below it. Those get no nav stop: there is nothing to focus. */}
-          <div
-            data-nav-field={modelChoice() ? 'model' : undefined}
-            style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
-          >
-            {/* Not a label: clicking one would open the menu. */}
-            <span style={sectionLabelStyle}>Model</span>
+          <div data-nav-field={modelChoice() ? 'model' : undefined}>
             <Show
               when={modelChoice()}
               fallback={
-                <div class="project-select" style={{ color: theme.fgSubtle, cursor: 'default' }}>
-                  {/* Blank until the agents have loaded, but as tall as the text. */}
-                  <Show when={selectedAgent()} fallback={'\u00a0'}>
-                    {(agent) => `${agent().name} uses its own model setting`}
-                  </Show>
+                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
+                  <span style={sectionLabelStyle}>Model</span>
+                  <div class="project-select" style={{ color: theme.fgSubtle, cursor: 'default' }}>
+                    {/* Blank until the agents have loaded, but as tall as the text. */}
+                    <Show when={selectedAgent()} fallback={'\u00a0'}>
+                      {(agent) => `${agent().name} uses its own model setting`}
+                    </Show>
+                  </div>
                 </div>
               }
             >
               {(choice) => (
-                <NewTaskModelPicker
-                  field
+                <NewTaskModelFields
                   agent={choice().agent}
                   provider={choice().provider}
+                  projectPath={selectedProjectPath()}
+                  projectId={selectedProjectId() ?? undefined}
+                  inDocker={dockerMode()}
                   model={taskModel().model}
                   effort={taskModel().effort}
                   onChange={(model, effort) => setTaskModel({ model, effort })}
