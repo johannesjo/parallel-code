@@ -177,6 +177,7 @@ import { buildCustomThemeCss } from './lib/custom-theme';
 import { osIsDark } from './lib/os-appearance';
 import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './store/store';
 import { isMac } from './lib/platform';
+import { markWindowFrame } from './lib/window-frame';
 import { createCtrlWheelZoomHandler } from './lib/wheelZoom';
 import { redrawAllTerminals } from './lib/terminalFitManager';
 import { withoutViewTransition } from './lib/viewTransition';
@@ -465,6 +466,13 @@ function App() {
   });
 
   followWindowWidth();
+  markWindowFrame({
+    border: !isMac,
+    focused: windowFocused,
+    maximized: windowMaximized,
+    // The Visualizations view covers the bar.
+    titleBarShows: () => !isMac && !store.showVisualizations,
+  });
   onKeyboardLost(placeLostKeyboard);
 
   // Sync theme to <html> so Portal content (dialogs, tooltips) inherits CSS variables.
@@ -1150,9 +1158,6 @@ function App() {
         ref={mainRef}
         class="app-shell"
         data-look={store.themePreset}
-        data-window-border={!isMac ? 'true' : 'false'}
-        data-window-focused={windowFocused() ? 'true' : 'false'}
-        data-window-maximized={windowMaximized() ? 'true' : 'false'}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}

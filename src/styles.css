@@ -1036,13 +1036,12 @@ body::after {
   z-index: 1;
 }
 
-body:has(.app-shell[data-window-border='true'][data-window-maximized='false'])::after {
+html[data-window-border='true'][data-window-maximized='false'] body::after {
   border-color: color-mix(in srgb, var(--fg-subtle) 42%, transparent);
 }
 
-body:has(
-    .app-shell[data-window-border='true'][data-window-maximized='false'][data-window-focused='false']
-  )::after {
+html[data-window-border='true'][data-window-maximized='false'][data-window-focused='false']
+  body::after {
   border-color: color-mix(in srgb, var(--fg-subtle) 26%, transparent);
 }
 
@@ -5321,7 +5320,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
 /* Where a view that fills the window starts: below this bar, so the window can
    still be moved, minimised and closed. macOS has no such bar, and the
    Visualizations view covers it. */
-:root:has(.window-titlebar):not(:has(.viz-overlay)) {
+html[data-below-title-bar='true'] {
   --full-window-top: 34px;
 }
 
@@ -7446,9 +7445,7 @@ html[data-look^='clean']
   background: none;
 }
 
-body:has(
-    .app-shell[data-look^='clean'][data-window-border='true'][data-window-maximized='false']
-  )::after {
+html[data-look^='clean'][data-window-border='true'][data-window-maximized='false'] body::after {
   border-color: var(--hairline);
 }
 
