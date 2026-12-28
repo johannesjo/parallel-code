@@ -70,6 +70,15 @@ function relinked() {
   return { a, b, ...addWorktree(a) };
 }
 
+/** As `relinked`, with `a` in a folder of `b`. */
+function relinkedFromInside(folder = 'vendor') {
+  const b = makeRepo('b');
+  git(b, 'branch', 'task/one');
+  fs.mkdirSync(path.join(b, folder), { recursive: true });
+  const a = makeRepo(path.join('b', folder, 'a'));
+  return { a, b, ...addWorktree(a) };
+}
+
 const branches = (root: string) => git(root, 'branch', '--list', '--format=%(refname:short)');
 
 function actAsOnWindows(): void {
@@ -151,6 +160,44 @@ describe('a worktree of another repository', () => {
 
     // Nothing to delete, so nothing to refuse.
     await removeWorktree(b, 'task/one', false, worktree);
+    expect(branches(b)).toBe('main\ntask/one');
+  });
+
+  it.each<[string, string, (a: string) => void]>([
+    ['was deleted', 'vendor', (a) => fs.rmSync(a, { recursive: true })],
+    ['moved away', 'vendor', (a) => fs.renameSync(a, path.join(dir, 'moved'))],
+    [
+      'was deleted from a worktree of the project',
+      '.worktrees/task/two/vendor',
+      (a) => fs.rmSync(a, { recursive: true }),
+    ],
+  ])(
+    'keeps the branch of the same name when the other repository lay in the project and %s',
+    async (_what, folder, lose) => {
+      const { a, b, worktree } = relinkedFromInside(folder);
+      lose(a);
+
+      await expect(removeWorktree(b, 'task/one', true, worktree)).rejects.toThrow(
+        `No repository was found for the task's worktree (${worktree}), and its project (${b}) ` +
+          'does not list it as its own, so nothing was deleted. To take the task out of the app ' +
+          `and leave ${worktree} and its branch as they are, close it and choose “Remove from app”.`,
+      );
+      expect(branches(b)).toBe('main\ntask/one');
+    },
+  );
+
+  it.each<[string, (worktree: string) => void]>([
+    ['', () => undefined],
+    [', and so is its .git file', (worktree) => fs.rmSync(path.join(worktree, '.git'))],
+  ])('stays when the git dir of a repository in the project is gone%s', async (_what, arrange) => {
+    const { a, b, worktree, notes } = relinkedFromInside();
+    fs.rmSync(path.join(a, '.git'), { recursive: true });
+    arrange(worktree);
+
+    await expect(removeWorktree(b, 'task/one', true, worktree)).rejects.toThrow(
+      'does not list it as its own',
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
     expect(branches(b)).toBe('main\ntask/one');
   });
 
@@ -258,6 +305,108 @@ describe('a worktree of the same repository', () => {
     await removeWorktree(root, 'task/one', true, worktree);
 
     expect(branches(root)).toBe('main');
+  });
+
+  it.each<[string, () => { project: string; worktree: string }]>([
+    [
+      'the project',
+      () => {
+        const project = makeRepo('a');
+        return { project, worktree: addWorktree(project).worktree };
+      },
+    ],
+    [
+      'a project that is a folder of its repository',
+      () => {
+        const project = path.join(makeRepo('a'), 'packages/app');
+        fs.mkdirSync(project, { recursive: true });
+        return { project, worktree: addWorktree(project).worktree };
+      },
+    ],
+    [
+      'a project that is itself a worktree',
+      () => {
+        const project = path.join(makeRepo('a'), '.worktrees/project');
+        git(path.join(dir, 'a'), 'worktree', 'add', '-q', '--detach', project);
+        return { project, worktree: addWorktree(project).worktree };
+      },
+    ],
+    [
+      'a project that is reached through a link',
+      () => {
+        const root = makeRepo('a');
+        addWorktree(root);
+        const project = path.join(dir, 'alias');
+        fs.symlinkSync(root, project);
+        return { project, worktree: path.join(project, '.worktrees/task/one') };
+      },
+    ],
+    [
+      'a project that was linked again through a link',
+      () => {
+        const root = makeRepo('a');
+        const project = path.join(dir, 'alias');
+        fs.symlinkSync(root, project);
+        return { project, worktree: addWorktree(root).worktree };
+      },
+    ],
+    [
+      'a project that keeps its worktrees on another disk',
+      () => {
+        const project = makeRepo('a');
+        fs.mkdirSync(path.join(dir, 'disk'));
+        fs.symlinkSync(path.join(dir, 'disk'), path.join(project, '.worktrees'));
+        return { project, worktree: addWorktree(project).worktree };
+      },
+    ],
+  ])('loses its branch when it is gone from %s and git forgot it', async (_where, arrange) => {
+    const { project, worktree } = arrange();
+    fs.rmSync(worktree, { recursive: true });
+    git(project, 'worktree', 'prune');
+    expect(branches(project)).toContain('task/one');
+
+    await removeWorktree(project, 'task/one', true, worktree);
+
+    expect(branches(project)).not.toContain('task/one');
+  });
+
+  describe('in a folder of the repository that was the project before', () => {
+    function relinkedToRoot() {
+      const root = makeRepo('a');
+      const before = path.join(root, 'packages/app');
+      fs.mkdirSync(before, { recursive: true });
+      return { root, ...addWorktree(before) };
+    }
+
+    it('is deleted with its branch', async () => {
+      const { root, worktree } = relinkedToRoot();
+
+      await removeWorktree(root, 'task/one', true, worktree);
+
+      expect(fs.existsSync(worktree)).toBe(false);
+      expect(branches(root)).toBe('main');
+    });
+
+    it('loses its branch when it is gone', async () => {
+      const { root, worktree } = relinkedToRoot();
+      fs.rmSync(worktree, { recursive: true });
+
+      await removeWorktree(root, 'task/one', true, worktree);
+
+      expect(branches(root)).toBe('main');
+    });
+
+    // Nothing tells it from one of a repository that was in that folder and is gone.
+    it('keeps its branch when it is gone and git forgot it', async () => {
+      const { root, worktree } = relinkedToRoot();
+      fs.rmSync(worktree, { recursive: true });
+      git(root, 'worktree', 'prune');
+
+      await expect(removeWorktree(root, 'task/one', true, worktree)).rejects.toThrow(
+        'choose “Remove from app”',
+      );
+      expect(branches(root)).toBe('main\ntask/one');
+    });
   });
 
   it('is deleted with its branch when it is outside the project and has no .git file', async () => {
@@ -444,6 +593,18 @@ describe('merging a task', () => {
     expect(stateOf(b)).toEqual(before);
   });
 
+  it('refuses when the other repository lay in the project and is gone', async () => {
+    const { a, b, worktree } = relinkedFromInside();
+    git(b, 'checkout', '-q', 'task/one');
+    commit(b, 'work-of-b');
+    git(b, 'checkout', '-q', 'main');
+    fs.rmSync(a, { recursive: true });
+    const before = stateOf(b);
+
+    await expect(merge(b, worktree)).rejects.toThrow('so nothing was merged');
+    expect(stateOf(b)).toEqual(before);
+  });
+
   it.each([
     ['on another branch', ['-b', 'other'], "the worktree is on 'other'"],
     ['on no branch', ['--detach'], 'has a detached HEAD'],
@@ -626,6 +787,42 @@ describe('pushing a task', () => {
     await expect(push(b, worktree)).rejects.toThrow('so nothing was pushed');
   });
 
+  it('refuses when the other repository lay in the project and is gone', async () => {
+    const { a, b, worktree } = relinkedFromInside();
+    const origin = addOrigin(b);
+    fs.rmSync(a, { recursive: true });
+
+    await expect(push(b, worktree)).rejects.toThrow('so nothing was pushed');
+    expect(branches(origin)).toBe('');
+  });
+
+  // The import dialog offers the main checkout then, and git does not list that as a worktree.
+  it('pushes the main checkout from a project that is itself a worktree', async () => {
+    const root = makeRepo('a');
+    const origin = addOrigin(root);
+    git(root, 'checkout', '-q', '-b', 'task/one');
+    const project = path.join(dir, 'project');
+    git(root, 'worktree', 'add', '-q', project, 'main');
+    const head = commit(root, 'work-of-a');
+
+    await push(project, root);
+
+    expect(git(origin, 'rev-parse', 'task/one')).toBe(head);
+  });
+
+  // A task without a worktree sends the folder of its project.
+  it('pushes from a project that is a folder of its repository', async () => {
+    const root = makeRepo('a');
+    const origin = addOrigin(root);
+    git(root, 'checkout', '-q', '-b', 'task/one');
+    const project = path.join(root, 'packages/app');
+    fs.mkdirSync(project, { recursive: true });
+
+    await push(project, project);
+
+    expect(git(origin, 'rev-parse', 'task/one')).toBe(git(root, 'rev-parse', 'HEAD'));
+  });
+
   it.each([
     ['where the app puts it', () => path.join(dir, 'a', '.worktrees', 'task', 'one')],
     ['imported from outside the project', () => path.join(dir, 'elsewhere')],
@@ -683,5 +880,14 @@ describe("reading a task's changes from its branch, without its worktree", () =>
 
     fs.renameSync(a, path.join(dir, 'moved'));
     await expect(read(channel, b, worktree)).rejects.toThrow('does not list it as its own');
+  });
+
+  it('never shows the branch of the project for a repository that lay in it', async () => {
+    const { a, b, worktree } = relinkedFromInside();
+    fs.rmSync(a, { recursive: true });
+
+    await expect(read(IPC.GetChangedFilesFromBranch, b, worktree)).rejects.toThrow(
+      'so its changes cannot be read there',
+    );
   });
 });

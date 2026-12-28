@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import { getCurrentBranchName } from './git-diff-base.js';
-import { commonGitDirOf, realOrResolved, sameOrInside } from './sandboxed-worktrees.js';
+import { WORKTREES_FOLDER, commonGitDirOf, realOrResolved } from './sandboxed-worktrees.js';
 import { commonDirAt, listedFolder, requireUnlocked } from './worktree-lock.js';
 
 /**
@@ -100,9 +100,9 @@ async function whyForeign(repoRoot: string, worktreePath: string): Promise<strin
   if (listed && !fs.existsSync(worktreePath)) return null;
   const other = await otherRepository(repoRoot, worktreePath);
   if (other !== null) return belongsTo(other, repoRoot);
-  if (listed || repositoryOf(worktreePath) !== null || sameOrInside(worktreePath, repoRoot))
-    return null;
-  // Its repository is gone or was moved, or it was outside of it and is gone itself.
+  if (listed || isConnected(worktreePath) || isPlaceOf(repoRoot, worktreePath)) return null;
+  // Its repository is gone or was moved, or it is gone itself. Lying in the project proves
+  // nothing then, as its repository may have been in there too.
   return (
     `No repository was found for the task's worktree (${worktreePath}), and its project ` +
     `(${repoRoot}) does not list it as its own`
@@ -129,6 +129,26 @@ export async function otherRepository(
  */
 function repositoryOf(worktreePath: string): string | null {
   return usableCommonDir(worktreePath) ?? usableCommonDir(path.dirname(worktreePath));
+}
+
+/** Whether a worktree has a `.git` of its own that leads to a repository. */
+const isConnected = (worktreePath: string) =>
+  fs.existsSync(path.join(worktreePath, '.git')) && usableCommonDir(worktreePath) !== null;
+
+/** Whether that is the project's folder itself, or a place where the app puts its worktrees. */
+function isPlaceOf(repoRoot: string, worktreePath: string): boolean {
+  const project = realOrResolved(repoRoot);
+  if (realOrResolved(worktreePath) === project) return true;
+  const madeFor = folderAroundWorktrees(worktreePath);
+  return madeFor !== null && realOrResolved(madeFor) === project;
+}
+
+/** The folder with the innermost `.worktrees` around a path, or null if there is none. */
+function folderAroundWorktrees(inside: string): string | null {
+  const folder = path.dirname(inside);
+  if (folder === inside) return null;
+  if (path.basename(folder) === WORKTREES_FOLDER) return path.dirname(folder);
+  return folderAroundWorktrees(folder);
 }
 
 /**
