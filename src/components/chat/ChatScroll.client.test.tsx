@@ -1,13 +1,13 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ChatScroll } from './ChatScroll';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatScroll, type ChatScrollControls } from './ChatScroll';
 
 // happy-dom has no layout, so the log's geometry is faked: a 300px viewport over
 // `height` px of content, with scrollTop clamped the way a browser clamps it.
 let height = 1000;
 let top = 0;
 let resized: () => void;
-let hold: () => void;
+let controls: ChatScrollControls;
 let container: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
@@ -31,12 +31,12 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.append(container);
   dispose = render(
-    () => <ChatScroll onControls={(controls) => (hold = controls.hold)}>log</ChatScroll>,
+    () => <ChatScroll onControls={(given) => (controls = given)}>log</ChatScroll>,
     container,
   );
   const log = scroller();
   Object.defineProperty(log, 'scrollHeight', { get: () => height });
-  Object.defineProperty(log, 'clientHeight', { get: () => 300 });
+  Object.defineProperty(log, 'clientHeight', { get: () => 300, configurable: true });
   Object.defineProperty(log, 'scrollTop', {
     get: () => top,
     set: (value: number) => (top = Math.max(0, Math.min(value, height - 300))),
@@ -104,7 +104,7 @@ it('holds the view when a click expands something in the log', () => {
 });
 
 it('holds the view where a search jump puts it while the matching entry opens', () => {
-  hold();
+  controls.hold();
   scrolled(200);
   grow(400);
   expect(top).toBe(200);
@@ -179,4 +179,154 @@ it('stays paused after a swipe that pulled the log back from the bottom', () => 
   scrolled(690);
   grow(200);
   expect(top).toBe(690);
+});
+
+describe('earlier entries added above', () => {
+  /** The heights of the entries in the log, oldest first. */
+  let heights: number[];
+
+  /** Lays the entries out one below the other, the first at the top of the log. */
+  function lay(next: number[]) {
+    heights = next;
+    height = next.reduce((sum, entry) => sum + entry, 0);
+    const transcript = container.querySelector('.chat-transcript');
+    while ((transcript?.childElementCount ?? 0) < next.length) {
+      const entry = document.createElement('p');
+      entry.getBoundingClientRect = () => {
+        const index = Array.from(transcript?.children ?? []).indexOf(entry);
+        const above = heights.slice(0, index).reduce((sum, other) => sum + other, 0);
+        return new DOMRect(0, above - top, 100, heights[index]);
+      };
+      transcript?.prepend(entry);
+    }
+  }
+  /** The build-up adds an entry; the observer reacts before the next paint. */
+  function addAbove(by: number) {
+    const added = controls.addAbove(() => lay([by, ...heights]));
+    resized();
+    return added;
+  }
+  function scrollUp(to: number) {
+    scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+    scrolled(to);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const transcript = document.createElement('div');
+    transcript.className = 'chat-transcript';
+    scroller().firstElementChild?.replaceChildren(transcript);
+    lay([300, 300, 400]);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves the newest message in view', () => {
+    expect(addAbove(500)).toBe(true);
+    expect(top).toBe(1200);
+    expect(jumpButton()).toBeNull();
+  });
+
+  it('does not move what a reader who scrolled up is looking at', () => {
+    scrollUp(400);
+    vi.advanceTimersByTime(1000);
+    expect(addAbove(500)).toBe(true);
+    expect(top).toBe(900);
+    // The event for that correction is no scroll of the reader's, so the next step can follow.
+    scrolled();
+    expect(addAbove(500)).toBe(true);
+    expect(top).toBe(1400);
+    expect(jumpButton()).not.toBeNull();
+  });
+
+  it('does not move the reader when an entry above changes height later', () => {
+    scrollUp(400);
+    vi.advanceTimersByTime(1000);
+    addAbove(500);
+    // Its code blocks get their colours, or a diagram is drawn.
+    lay([350, 300, 300, 400]);
+    resized();
+    expect(top).toBe(750);
+    lay([800, 300, 300, 400]);
+    resized();
+    expect(top).toBe(1200);
+    // The reader goes on; from there, only what is above them counts.
+    scrolled(900);
+    lay([800, 300, 300, 900]);
+    resized();
+    expect(top).toBe(900);
+  });
+
+  it('does not lose the place to a change that no observer reported yet', () => {
+    scrollUp(400);
+    vi.advanceTimersByTime(1000);
+    // An entry above grows, and the next ones are added before the next frame.
+    lay([350, 300, 400]);
+    addAbove(500);
+    expect(top).toBe(950);
+    // The log moves to another layout, which resets its scroll position.
+    top = 0;
+    addAbove(100);
+    expect(top).toBe(1050);
+  });
+
+  it('keeps the place of a reader whose chat is hidden meanwhile', () => {
+    scrollUp(400);
+    Object.defineProperty(scroller(), 'clientHeight', { get: () => 0, configurable: true });
+    const shown = heights;
+    lay([0, 0, 0]);
+    resized();
+    lay(shown);
+    Object.defineProperty(scroller(), 'clientHeight', { get: () => 300 });
+    resized();
+    expect(top).toBe(400);
+  });
+
+  it('forgets the place of a reader who came back to the newest message', () => {
+    scrollUp(400);
+    controls.toLatest();
+    scroller().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    resized();
+    expect(top).toBe(700);
+  });
+
+  it('stays where a search jump went when more is added before its scroll event', () => {
+    scrollUp(400);
+    vi.advanceTimersByTime(1000);
+    controls.hold();
+    top = 0;
+    addAbove(500);
+    expect(top).toBe(500);
+    // Nor does an entry that changes height bring the reader back.
+    controls.hold();
+    top = 100;
+    resized();
+    expect(top).toBe(100);
+  });
+
+  it('does not move a reader who reached the top of what is there', () => {
+    scrollUp(0);
+    vi.advanceTimersByTime(1000);
+    addAbove(500);
+    expect(top).toBe(500);
+  });
+
+  it('does not cut a scroll short when an entry above changes height', () => {
+    scrollUp(400);
+    lay([350, 300, 400]);
+    resized();
+    expect(top).toBe(400);
+    // What they see now is their place.
+    vi.advanceTimersByTime(1000);
+    addAbove(500);
+    expect(top).toBe(900);
+  });
+
+  it('waits while the reader is scrolling', () => {
+    scrollUp(400);
+    expect(addAbove(500)).toBe(false);
+    expect(height).toBe(1000);
+    expect(top).toBe(400);
+    vi.advanceTimersByTime(1000);
+    expect(addAbove(500)).toBe(true);
+  });
 });

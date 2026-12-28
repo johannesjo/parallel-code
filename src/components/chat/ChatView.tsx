@@ -1,4 +1,13 @@
-import { Show, createEffect, createMemo, mergeProps, on, onCleanup, onMount } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  mergeProps,
+  on,
+  onCleanup,
+  onMount,
+} from 'solid-js';
 import type {
   AgentChatState,
   ChatImage,
@@ -6,7 +15,7 @@ import type {
   ChatPermissionMode,
 } from '../../../electron/shared/agent-chat-types';
 import type { ChatThread } from './ActivityGroup';
-import { ChatScroll } from './ChatScroll';
+import { ChatScroll, type ChatScrollControls } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
 import { ChatStatus } from './Progress';
 import { createComposer, type HostQueue, type SavedQueue } from './composer-state';
@@ -107,7 +116,8 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   // eslint-disable-next-line solid/reactivity -- see above
   const chat = props.chat;
   const side = createSideQuestions(() => chat.onSideQuestion);
-  let toLatest: (() => void) | undefined;
+  let scroll: ChatScrollControls | undefined;
+  const toLatest = () => scroll?.toLatest();
   const composerInput = mergeProps(chat, {
     get onAside() {
       return chat.onSideQuestion ? (question: string) => void side.ask(question) : undefined;
@@ -115,7 +125,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     onSubmit: () => {
       chat.onSubmit?.();
       // Here, as what waits with the app also goes while the user reads further up.
-      if (chat.savedQueue) toLatest?.();
+      if (chat.savedQueue) toLatest();
     },
   });
   const composer = createComposer(
@@ -144,23 +154,24 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   });
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
-  let hold: (() => void) | undefined;
+  let build: ((id: string) => void) | undefined;
   let openSearch: (() => void) | undefined;
+  const [searched, setSearched] = createSignal(false);
   const focus = () => textarea?.focus();
   // Whoever sends a message wants to see it land and the answer arrive.
-  createEffect(on(composer.pendingMessage, (sent) => sent && !chat.savedQueue && toLatest?.()));
+  createEffect(on(composer.pendingMessage, (sent) => sent && !chat.savedQueue && toLatest()));
   // A message queued mid-turn is a send too; the queue only grows by the user's hand.
   createEffect(
     on(
       () => composer.queue().length,
-      (length, previous) => previous !== undefined && length > previous && toLatest?.(),
+      (length, previous) => previous !== undefined && length > previous && toLatest(),
     ),
   );
   // One for the host's queue may show in neither place until the agent has it.
   createEffect(
     on(
       () => !!chat.hostQueue && composer.sending(),
-      (handing) => handing && toLatest?.(),
+      (handing) => handing && toLatest(),
     ),
   );
   // Reloaded commands are never running, so only one the user starts scrolls the log.
@@ -170,7 +181,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
         chat.state.items.some(
           (item) => item.kind === 'shell' && item.activity?.status === 'running',
         ),
-      (running) => running && toLatest?.(),
+      (running) => running && toLatest(),
     ),
   );
   const pendingRequest = () => {
@@ -191,12 +202,13 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     }),
   );
   function jump(id: string) {
+    build?.(id);
     const element = Array.from(root?.querySelectorAll<HTMLElement>('[data-chat-id]') ?? []).find(
       (element) => element.dataset.chatId === id,
     );
     if (!element) return;
     // Opening the match grows the log; following would snap back to the bottom.
-    hold?.();
+    scroll?.hold();
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement)
       if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
     element.querySelectorAll('details').forEach((details) => (details.open = true));
@@ -220,6 +232,8 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
       onJump={jump}
       floating={floating}
       onControls={(open) => (openSearch = open)}
+      // A match can be anywhere, so the earlier entries get ready while the reader types.
+      onOpen={() => setSearched(true)}
       onClose={focus}
     />
   );
@@ -267,13 +281,14 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
         </Show>
         <div class="chat-log">
           <ChatScroll
-            onControls={(controls) => {
-              toLatest = controls.toLatest;
-              hold = controls.hold;
-            }}
+            onControls={(controls) => (scroll = controls)}
+            onHome={() => chat.state.items.length && build?.(chat.state.items[0].id)}
           >
             <Transcript
               state={chat.state}
+              addAbove={(change) => scroll?.addAbove(change) ?? false}
+              readingBack={searched() || scroll?.atLatest() === false}
+              onBuild={(entry) => (build = entry)}
               pending={composer.pendingMessage()}
               onReview={chat.onReview}
               onOpenFile={chat.onOpenFile}

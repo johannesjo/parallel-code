@@ -56,7 +56,7 @@ import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { copyPath, fileLinkMenu, withoutClickHints, type ChangesLink } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
-import type { LinkedImageSource } from './chat/LinkedImages';
+import { imageLinksInText, type LinkedImageSource } from './chat/LinkedImages';
 import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
@@ -383,12 +383,16 @@ export function AgentChatView(props: {
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
   const openImage = (path: string) => {
-    const links = Array.from(root?.querySelectorAll('.chat-scroll a[href]') ?? []);
-    const files = links.flatMap((link) => fileLinkAt(link) ?? []);
+    // Read from the text, as a long chat has only the entries the reader looked for in the page.
+    const images = (state()?.items ?? []).flatMap((item) =>
+      item.kind === 'assistant' || item.kind === 'thinking'
+        ? imageLinksInText(item.text, files)
+        : [],
+    );
     imageViewer.show(
       path,
       imageDestinationForTask(props.task.id, props.agentId),
-      linkedImagePaths(files, props.task.worktreePath),
+      linkedImagePaths(images, props.task.worktreePath),
     );
   };
   const markdownViewer = createMarkdownViewer(() => props.task.id);

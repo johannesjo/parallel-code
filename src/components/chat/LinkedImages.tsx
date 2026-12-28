@@ -2,7 +2,8 @@ import { For, Show, createResource, createSignal, onCleanup, onMount } from 'sol
 import { isImagePath } from '../../../electron/shared/image-file';
 import { errMessage, warn } from '../../lib/log';
 import { terminalLinkFilePath } from '../../lib/terminalLinks';
-import { FILE_LINK_PREFIX, linkedFile } from './chat-markdown';
+import type { ChatFiles } from '../../lib/chat-file-lookup';
+import { FILE_LINK_PREFIX, linkedFile, renderChatMarkdown } from './chat-markdown';
 
 /** Reads the image files an agent links to. */
 export interface LinkedImageSource {
@@ -29,7 +30,15 @@ export function imageLinks(markdown: HTMLElement): string[] {
       return '';
     }
   });
-  return [...new Set(paths.filter(isImagePath))].slice(0, MAX_SHOWN);
+  return [...new Set(paths.filter(isImagePath))];
+}
+
+/** The same from an answer's text, for one that is not in the page; see createBuildUp. */
+export function imageLinksInText(text: string, files: ChatFiles): string[] {
+  // Most messages name no image, and rendering all of a long chat would hold up the click.
+  if (!text.match(/\.\w+/g)?.some(isImagePath)) return [];
+  const html = renderChatMarkdown(text, files);
+  return imageLinks(new DOMParser().parseFromString(html, 'text/html').body);
 }
 
 /** A failed lookup or read only costs the thumbnail; the link in the text remains. */
@@ -95,7 +104,8 @@ export function LinkedImages(props: { links: string[]; source: LinkedImageSource
   const [found] = createResource(
     () => ({ links: props.links, source: props.source }),
     async ({ links, source }) => {
-      const files = await Promise.all(links.map((link) => orLog(source.locate(link), undefined)));
+      const shown = links.slice(0, MAX_SHOWN);
+      const files = await Promise.all(shown.map((link) => orLog(source.locate(link), undefined)));
       // Agents name one file in several ways, such as by its relative and absolute path.
       return [...new Set(files.filter((file) => file !== undefined))];
     },

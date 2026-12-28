@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentChatView } from './AgentChatView';
 import type { ChatProps } from './chat/ChatView';
 import { composerMemoryFor } from './chat/composer-memory';
-import { FILE_LINK_PREFIX } from './chat/chat-markdown';
 import { store, setStore } from '../store/core';
 import { printedPrLink } from '../store/printed-pr-links';
 import { IPC } from '../../electron/ipc/channels';
@@ -547,14 +546,13 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const before = 'C:\\Repo\\Worktree\\screens\\before.png';
     const after = 'C:\\Downloads\\after.png';
-    const transcript = document.createElement('div');
-    transcript.className = 'chat-scroll';
-    for (const file of [before, after]) {
-      const link = document.createElement('a');
-      link.setAttribute('href', FILE_LINK_PREFIX + encodeURIComponent(file));
-      transcript.append(link);
-    }
-    container.querySelector('.mock-chat')?.append(transcript);
+    // Not in the page: a long chat has only the entries the reader has looked for there.
+    const items: ChatItem[] = [
+      { id: 'a', kind: 'assistant', text: `The old look: [before](${before}).` },
+      { id: 'b', kind: 'thinking', text: 'See screens/notes.md, and see .png files.' },
+      { id: 'c', kind: 'assistant', text: `The new look is [after](${after}).` },
+    ];
+    mocks.channel?.onmessage?.(state({ items }));
     await chat.onOpenFile?.(before);
     document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
     await vi.waitFor(() => expect(imageCanvas('after.png')).not.toBeNull());
