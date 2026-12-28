@@ -49,6 +49,7 @@ import {
   holdInterruptedPromptPaste,
   setStagedNotificationUserEdited,
   setTaskTerminalInputPendingFromQuestion,
+  settleChildUpdate,
 } from '../store/tasks';
 import { taskUsesAgentChat } from '../store/agent-chat';
 import { rememberFromPrompt } from '../store/memory';
@@ -70,7 +71,7 @@ import {
 import { hasUserPromptDraftText } from './prompt-draft';
 import { pollUntilPromptAppearsInOutput } from './prompt-verify';
 import { isAgentSuspended } from '../store/agent-suspend';
-import type { StagedNotification } from '../store/types';
+import type { SentChildUpdate, StagedNotification } from '../store/types';
 import { debug, errMessage, warn as logWarn } from '../lib/log';
 import { NOTIFICATION_ERROR_MS } from '../store/notification';
 import { theme } from '../lib/theme';
@@ -173,6 +174,15 @@ export function PromptInput(props: PromptInputProps) {
     if (interruptedPaste() && !terminalPasteNeedsReview())
       setTaskTerminalInputPending(props.taskId, false);
   });
+  // The store drops the draft itself once the terminal has submitted the same text.
+  createEffect(
+    on(
+      () => store.tasks[props.taskId]?.promptDraft,
+      (draft, previous) => {
+        if (!draft && previous && text() === previous) setTextSignal('');
+      },
+    ),
+  );
   // Incremented when promptAppearedInOutput fails so the auto-send createEffect
   // restarts a fresh attempt rather than treating the prompt as delivered.
   const [autoSendRetry, setAutoSendRetry] = createSignal(0);
@@ -605,7 +615,8 @@ export function PromptInput(props: PromptInputProps) {
         }
         if (e instanceof AgentPromptPastedError) {
           const stagedText = repeatingBatch() && !text() ? sent.text : undefined;
-          if (!holdInterruptedPromptPaste(taskId, agentId, generation, { stagedText })) return;
+          const recovery = { stagedText, childUpdate: sent };
+          if (!holdInterruptedPromptPaste(taskId, agentId, generation, recovery)) return;
           if (stagedText) setTextSignal(store.tasks[taskId]?.promptDraft ?? '');
           if (!controller.signal.aborted)
             showNotification(
@@ -912,6 +923,18 @@ export function PromptInput(props: PromptInputProps) {
 
   let sendAbortController: AbortController | undefined;
 
+  /** The child update that a message repeats word for word: the staged one, or the last one pasted. */
+  function childUpdateSentAs(message: string): SentChildUpdate | undefined {
+    const staged = props.autoSendChildUpdates ? props.stagedNotification : undefined;
+    const pasted = store.tasks[props.taskId]?.pastedChildUpdate;
+    const update = [staged?.userEdited ? undefined : staged, pasted].find(
+      (candidate) => candidate?.text.trim() === message,
+    );
+    if (!update) return undefined;
+    const { batchId, notificationIds, text } = update;
+    return { batchId, notificationIds: [...notificationIds], text };
+  }
+
   async function handleSend(mode: 'manual' | 'auto' = 'manual') {
     if (sending() || suspended()) return;
     const taskId = props.taskId;
@@ -937,6 +960,8 @@ export function PromptInput(props: PromptInputProps) {
     if (mode === 'manual') markTaskUserActivity(props.taskId);
     const initialPromptSnapshot = props.initialPrompt?.trim();
     const sendGeneration = launchGeneration();
+    // Read now: a newer batch staged while this one is typed merges into the same object.
+    const childUpdate = childUpdateSentAs(val);
 
     setSending(true);
     try {
@@ -962,12 +987,6 @@ export function PromptInput(props: PromptInputProps) {
       });
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
-      const stagedBefore = props.autoSendChildUpdates ? props.stagedNotification : undefined;
-      // Read now: a newer batch staged while this one is typed merges into the same object.
-      const sentBatchId =
-        stagedBefore && !stagedBefore.userEdited && val === stagedBefore.text
-          ? stagedBefore.batchId
-          : undefined;
       await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
       // Only what the user sends by hand: "remember that…" also saves a note.
       if (mode === 'manual') void rememberFromPrompt(taskId, val);
@@ -1030,10 +1049,9 @@ export function PromptInput(props: PromptInputProps) {
       if (shouldAckInitialPrompt) {
         invoke(IPC.MCP_CoordinatedTaskPromptDelivered, { taskId: props.taskId }).catch(() => {});
       }
-      // If the user manually sent the staged notification text exactly, ack it
       const staged = props.autoSendChildUpdates ? props.stagedNotification : undefined;
-      if (sentBatchId) {
-        ackSentBatch(taskId, sentBatchId).catch(() => {});
+      if (childUpdate) {
+        settleChildUpdate(taskId, childUpdate);
       } else if (staged && staged.notificationIds.length > 0) {
         // User sent their own message while a coordinator notification was pending.
         // Clear locally so stale staged text can't re-fire on the next autofire tick,
@@ -1074,6 +1092,7 @@ export function PromptInput(props: PromptInputProps) {
         if (
           !holdInterruptedPromptPaste(taskId, agentId, sendGeneration, {
             initialText: initialPromptSnapshot === val ? val : undefined,
+            childUpdate,
           })
         )
           return;

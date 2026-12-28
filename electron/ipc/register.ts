@@ -2433,6 +2433,7 @@ If you allow it, this agent session can start more tasks in that project until t
       callSessionTool: (caller, name, params) => delegation.callTool(caller, name, params),
       isOrchestrationEnabled: () => delegation.isOrchestrationEnabled(),
       chats: { list: listTaskChats, find: findAgentChat, onChange: onAgentChatsChanged },
+      onTerminalInput: (agentId, data) => notify(IPC.Remote_TerminalInput, { agentId, data }),
       ...mobileTaskBridge,
     };
   };

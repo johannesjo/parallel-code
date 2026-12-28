@@ -38,6 +38,7 @@ import {
   getAgentRows,
   onPtyEvent,
 } from '../ipc/pty.js';
+import { getAgentActivityEvidence } from '../agent-hooks/observations.js';
 import {
   MAX_PROJECT_CHAT_MESSAGE_CHARS,
   parseClientMessage,
@@ -1312,6 +1313,8 @@ export function startRemoteServer(opts: {
     lastLine: string;
   };
   getCoordinator: () => Coordinator | null;
+  /** Hears what a client typed into an agent's prompt, once it is written there. */
+  onTerminalInput?: (agentId: string, data: string) => void;
   isOrchestrationEnabled?: () => boolean;
   callSessionTool?: (
     caller: SessionRequest,
@@ -3051,9 +3054,15 @@ export function startRemoteServer(opts: {
             reply(false, 'Another message is being submitted. Try again in a moment.');
             break;
           }
+          const writeInput = (data: string) => {
+            // Read first: an answer to a dialog has the agent working again once it is written.
+            const inDialog = getAgentActivityEvidence(msg.agentId)?.activity === 'waiting';
+            writeToAgent(msg.agentId, data);
+            if (!inDialog) opts.onTerminalInput?.(msg.agentId, data);
+          };
           const writeText = () => {
             try {
-              writeToAgent(msg.agentId, msg.data);
+              writeInput(msg.data);
             } catch {
               unavailable();
               return;
@@ -3069,7 +3078,7 @@ export function startRemoteServer(opts: {
               setTimeout(() => {
                 pendingSubmissions.delete(msg.agentId);
                 try {
-                  writeToAgent(msg.agentId, String.fromCharCode(13));
+                  writeInput(String.fromCharCode(13));
                   reply(true);
                 } catch {
                   reply(
@@ -3085,7 +3094,7 @@ export function startRemoteServer(opts: {
             break;
           }
           try {
-            writeToAgent(msg.agentId, msg.prefixKey);
+            writeInput(msg.prefixKey);
           } catch {
             unavailable();
             break;

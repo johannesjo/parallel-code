@@ -43,7 +43,7 @@ import {
 import { getAgentHookStatus } from '../store/agentHookStatus';
 import { markAgentLaunched, setAgentCanvasTools } from '../store/agents';
 import { markAgentBusy } from '../store/taskStatus';
-import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
+import { clearTerminalInputPendingFromQuestion, noteHeldPasteInput } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { isSoloTaskColumn } from '../store/focused-panel';
@@ -1191,6 +1191,7 @@ export function TerminalView(props: TerminalViewProps) {
         // while the user still has unsubmitted input in the terminal.
         clearTerminalInputPendingFromQuestion(taskId);
       }
+      noteHeldPasteInput(agentId, data, submitted);
       setTaskTerminalInputPending(taskId, pending);
     }
 

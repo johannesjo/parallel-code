@@ -47,6 +47,8 @@ vi.mock('os', async (importOriginal) => ({
 }));
 
 const pty = await import('../ipc/pty.js');
+const { observeAgentDialogInput, observeAgentHook, registerAgentLaunch, retireAgentLaunch } =
+  await import('../agent-hooks/observations.js');
 const { startRemoteServer, isBrowserOriginAllowed, buildRemoteCsp } = await import('./server.js');
 
 let port = 0;
@@ -56,6 +58,7 @@ let generatePin: () => { pin: string; expiresAt: number };
 let stop: () => Promise<void>;
 let rebind: (host: string) => Promise<void>;
 let srv: Awaited<ReturnType<typeof startRemoteServer>>;
+const onTerminalInput = vi.fn();
 
 /** Elevate the mobile token to a paired one via the desktop PIN. */
 async function pair(): Promise<string> {
@@ -77,6 +80,7 @@ beforeEach(async () => {
     getTaskName: (id) => id,
     getAgentStatus: () => ({ status: 'exited', exitCode: null, lastLine: '' }),
     getCoordinator: () => null,
+    onTerminalInput,
   });
   port = srv.port;
   rebind = srv.rebind;
@@ -832,6 +836,44 @@ describe('acknowledged phone messages', () => {
     expect(await result).toEqual({ type: 'input-result', requestId: 'reply-1', ok: true });
     expect(pty.writeToAgent).toHaveBeenNthCalledWith(1, 'agent-1', 'hello\nworld');
     expect(pty.writeToAgent).toHaveBeenNthCalledWith(2, 'agent-1', '\r');
+    // The desktop hears of both, as neither passes its terminal pane.
+    expect(onTerminalInput.mock.calls).toEqual([
+      ['agent-1', 'hello\nworld'],
+      ['agent-1', '\r'],
+    ]);
+    ws.close();
+  });
+
+  it('tells the desktop nothing of an Enter that answered a dialog', async () => {
+    registerAgentLaunch('agent-1', 'task-1', 'launch-1');
+    observeAgentHook({
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      launchId: 'launch-1',
+      state: 'waiting',
+      event: 'PermissionRequest',
+      prompt: 'permission',
+      at: Date.now(),
+    });
+    // As in the terminal: the answer has the agent working again before the write returns.
+    const write = (agentId: string, data: string) => {
+      observeAgentDialogInput(agentId, 'launch-1', data, false, (inspect) => inspect(''));
+      return undefined;
+    };
+    vi.mocked(pty.writeToAgent).mockImplementationOnce(write).mockImplementationOnce(write);
+    const ws = await connectAndAuth(await pair());
+    const pressEnter = async (requestId: string) => {
+      const result = nextMessage(ws);
+      ws.send(JSON.stringify({ type: 'input', agentId: 'agent-1', data: '\r', requestId }));
+      expect(await result).toMatchObject({ requestId, ok: true });
+    };
+
+    await pressEnter('answer');
+    expect(onTerminalInput).not.toHaveBeenCalled();
+
+    await pressEnter('submit');
+    expect(onTerminalInput.mock.calls).toEqual([['agent-1', '\r']]);
+    retireAgentLaunch('agent-1', 'launch-1');
     ws.close();
   });
 
@@ -857,6 +899,7 @@ describe('acknowledged phone messages', () => {
       error: 'This agent is no longer available. Your draft has been kept.',
     });
     expect(pty.writeToAgent).toHaveBeenCalledTimes(1);
+    expect(onTerminalInput).not.toHaveBeenCalled();
     ws.close();
   });
 

@@ -75,6 +75,9 @@ export interface StagedNotification {
   hiddenCompletionCount?: number;
 }
 
+/** One batch of child updates as it was sent, whatever is staged since. */
+export type SentChildUpdate = Pick<StagedNotification, 'batchId' | 'notificationIds' | 'text'>;
+
 export type LandingState =
   | 'landing_escalated'
   | 'landing_failed'
@@ -540,8 +543,12 @@ export interface Task {
   promptInputRevealed?: boolean;
   terminalInputPending?: boolean;
   terminalInputPendingFromQuestion?: boolean;
-  /** A pasted prompt awaiting review in its original terminal launch. */
-  interruptedPromptPaste?: { agentId: string; generation: number };
+  /** A pasted prompt awaiting review in its original terminal launch. `sendsChildUpdate`: its
+   *  Enter tells the agent `pastedChildUpdate`; dropped once keys may have changed that. */
+  interruptedPromptPaste?: { agentId: string; generation: number; sendsChildUpdate: boolean };
+  /** The child update last pasted without its Enter. Outlives the paste: once the
+   *  terminal is cleared, the composer can still send its copy. */
+  pastedChildUpdate?: SentChildUpdate;
   delegationParent?: boolean;
   delegationPaused?: boolean;
   /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */

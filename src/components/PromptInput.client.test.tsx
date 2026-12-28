@@ -84,6 +84,7 @@ vi.mock('../store/tasks', async (importOriginal) => {
     clearStagedNotification: vi.fn(),
     setStagedNotificationUserEdited: vi.fn(),
     setTaskTerminalInputPendingFromQuestion: vi.fn(),
+    settleChildUpdate: vi.fn(),
   };
 });
 

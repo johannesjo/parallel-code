@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(async (): Promise<unknown> => undefined),
   createTask: vi.fn(async (): Promise<string> => 'new-task'),
   sendPrompt: vi.fn(async (): Promise<void> => undefined),
+  noteHeldPasteInput: vi.fn(),
   showTask: vi.fn(),
   canFinish: vi.fn(() => true),
   openTaskReview: vi.fn(),
@@ -14,7 +15,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
-vi.mock('../store/tasks', () => ({ createTask: mocks.createTask, sendPrompt: mocks.sendPrompt }));
+vi.mock('../store/tasks', () => ({
+  createTask: mocks.createTask,
+  noteHeldPasteInput: mocks.noteHeldPasteInput,
+  sendPrompt: mocks.sendPrompt,
+}));
 vi.mock('../components/board/task-state', () => ({ openTask: mocks.showTask }));
 vi.mock('../store/task-review', () => ({
   canFinish: mocks.canFinish,
@@ -144,6 +149,7 @@ describe('visualization actions', () => {
     expect(mocks.noteAgentTerminalInput.mock.calls.map(([agentId]) => agentId)).toEqual([
       'term-agent',
     ]);
+    expect(mocks.noteHeldPasteInput.mock.calls).toEqual([['term-agent', '\x1b', false]]);
     expect(store.showVisualizations).toBe(true);
   });
 
