@@ -66,7 +66,7 @@ Completion/blocker summaries appear in the task UI and through existing list/sta
 
 ### Credentials and launch identity
 
-Extend `canvasAgents` in `electron/remote/server.ts`; do not create a parallel credential registry. Its existing main-process record already binds a token to a task, agent, and liveness check. Add the session's project membership, launch-instance identity, and a capability set decided at mint time. Legacy canvas registrations default to canvas-only rights. Update the existing token classification/route checks to consult those capabilities, retaining one registry and one revocation path.
+Extend `canvasAgents` in `electron/remote/canvas-agents.ts`; do not create a parallel credential registry. Its existing main-process record already binds a token to a task, agent, and liveness check. Add the session's project membership, launch-instance identity, and a capability set decided at mint time. Legacy canvas registrations default to canvas-only rights. Update the existing token classification/route checks to consult those capabilities, retaining one registry and one revocation path.
 
 Use the existing `pendingSpawns` / `canvasOwners` ownership object in `electron/ipc/mcp-runtime.ts` as the launch identity source. Add an opaque `sessionInstanceId` to that object and carry it through registration and active-session metadata. Do not invent a separate generation registry. The pane's `agentId` and the CLI conversation ID may survive a restart; neither identifies this particular PTY launch.
 

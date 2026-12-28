@@ -12,17 +12,10 @@ function sanitizePromptText(prompt: string): string {
   );
 }
 
-export function validateRestPrompt(
-  value: unknown,
-  required: boolean,
-): string | undefined | { error: string } {
-  if (value === undefined) {
-    return required ? { error: 'prompt must be a non-empty string' } : undefined;
-  }
-  if (typeof value !== 'string')
-    return { error: required ? 'prompt must be a non-empty string' : 'prompt must be a string' };
+export function validateRestPrompt(value: unknown): string | { error: string } {
+  if (typeof value !== 'string') return { error: 'prompt must be a non-empty string' };
   const sanitized = sanitizePromptText(value);
-  if (!sanitized) return required ? { error: 'prompt must be a non-empty string' } : undefined;
+  if (!sanitized) return { error: 'prompt must be a non-empty string' };
   if (Buffer.byteLength(sanitized, 'utf8') > MAX_REST_PROMPT_BYTES) {
     return { error: `prompt must be ${MAX_REST_PROMPT_BYTES} bytes or fewer` };
   }

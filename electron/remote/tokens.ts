@@ -7,6 +7,27 @@ import type { PhoneAccess } from './phone-access.js';
 /** Who a request or socket speaks for, by the token it carries. */
 export type TokenClass = 'coordinator' | 'subtask' | 'mobile' | 'paired' | 'canvas';
 
+/**
+ * Who a route may be open to. `coordinator-agent` is a coordinator's own agent, whose token
+ * proves the X-Coordinator-Id it sends, so every coordinator check may trust that header.
+ * `coordinator` is the app-wide token, which never leaves the main process.
+ */
+export type TokenRole = TokenClass | 'coordinator-agent';
+
+/** Sub-task ownership proof: the per-task done token must match exactly. */
+export function doneTokenMatches(
+  req: IncomingMessage,
+  expected: string | null | undefined,
+): boolean {
+  const incoming = req.headers['x-done-token'];
+  return Boolean(
+    expected &&
+    typeof incoming === 'string' &&
+    Buffer.byteLength(incoming) === Buffer.byteLength(expected) &&
+    timingSafeEqual(Buffer.from(incoming), Buffer.from(expected)),
+  );
+}
+
 export type Tokens = ReturnType<typeof createTokens>;
 
 /** This run's tokens for the desktop's own agents, and the check that tells every token apart. */
@@ -47,12 +68,16 @@ export function createTokens(phones: PhoneAccess, canvasAgents: CanvasAgents) {
     return buf.length === expected.length && timingSafeEqual(buf, expected);
   }
 
+  function roleOf(req: IncomingMessage, candidate: string | null): TokenRole | null {
+    return isCoordinatorAgent(req, candidate) ? 'coordinator-agent' : classifyCandidate(candidate);
+  }
+
   return {
     token,
     subtaskToken,
     classifyCandidate,
     classifyToken,
     coordinatorTokenFor,
-    isCoordinatorAgent,
+    roleOf,
   };
 }

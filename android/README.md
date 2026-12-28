@@ -117,7 +117,7 @@ If the scanner is unavailable, the app must stay open and offer the paste-link f
 
 ## How it maps to the server
 
-See `electron/remote/server.ts` and `electron/remote/protocol.ts`.
+See `electron/remote/route-table.ts` and `electron/remote/protocol.ts`.
 
 | Step         | Request                                                                                                                                      |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
