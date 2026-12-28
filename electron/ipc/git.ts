@@ -68,7 +68,6 @@ export {
   isValidSymlinkName,
   refreshWorktreeNodeModules,
   removeWorktree,
-  requireUnlocked,
   worktreePathFor,
 } from './git-worktree.js';
 

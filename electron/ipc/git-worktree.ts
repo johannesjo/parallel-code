@@ -4,12 +4,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import { exec, execFileSync, gitErrorText, MAX_BUFFER, runGit } from './git-exec.js';
-import {
-  WORKTREES_FOLDER,
-  forgetSandboxedWorktree,
-  realOrResolved,
-} from './sandboxed-worktrees.js';
+import { exec, execFileSync, MAX_BUFFER, runGit } from './git-exec.js';
+import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { PLANS_ONLY_SETTINGS } from './plans.js';
 import { findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
@@ -24,6 +20,7 @@ import {
   foreignOwnedRemovalError,
   reclaimOwnership,
 } from './worktree-cleanup.js';
+import { requireUnlocked } from './worktree-lock.js';
 import { plainFs } from './plain-fs.js';
 import { removeFolder } from './remove-folder.js';
 import { forgetWorktreeFeeds } from './reasoning.js';
@@ -205,34 +202,6 @@ export function safeRealpath(p: string): string {
   } catch {
     return p;
   }
-}
-
-/**
- * Refuses to delete a worktree that someone protects with `git worktree lock`. Git itself would
- * refuse too, but nothing else that deletes a folder does.
- */
-export async function requireUnlocked(repoRoot: string, worktreePath: string): Promise<void> {
-  if (!fs.existsSync(repoRoot) || !fs.existsSync(worktreePath)) return;
-  // Git before 2.31 does not list locks.
-  const { stdout } = await exec('git', ['worktree', 'list', '--porcelain'], {
-    cwd: repoRoot,
-    maxBuffer: MAX_BUFFER,
-  }).catch((err: unknown) => {
-    throw new Error(
-      `The worktree ${worktreePath} was not deleted, as Git could not say whether it is locked: ` +
-        `${gitErrorText(err)}\nIf you no longer need its files, delete the folder yourself and try again.`,
-    );
-  });
-  const target = realOrResolved(worktreePath);
-  const lock = parseWorktreeList(stdout).find(
-    (entry) => realOrResolved(entry.path) === target,
-  )?.lock;
-  if (!lock) return;
-  const reason = lock.reason && ` (${lock.reason})`;
-  throw new Error(
-    `The worktree ${worktreePath} is locked${reason}, so it was not deleted. ` +
-      `To delete it, run \`git worktree unlock "${worktreePath}"\` in ${repoRoot} and try again.`,
-  );
 }
 
 /**
@@ -925,8 +894,6 @@ interface ListedWorktree {
   head: string | null;
   branchName: string | null;
   detached: boolean;
-  /** Set by `git worktree lock`; the reason is empty if none was given. */
-  lock: { reason: string } | null;
 }
 
 export function parseWorktreeList(output: string): ListedWorktree[] {
@@ -948,7 +915,6 @@ export function parseWorktreeList(output: string): ListedWorktree[] {
         head: null,
         branchName: null,
         detached: false,
-        lock: null,
       };
       continue;
     }
@@ -966,10 +932,6 @@ export function parseWorktreeList(output: string): ListedWorktree[] {
     }
     if (line === 'detached') {
       current.detached = true;
-      continue;
-    }
-    if (line === 'locked' || line.startsWith('locked ')) {
-      current.lock = { reason: line.slice('locked '.length) };
     }
   }
 

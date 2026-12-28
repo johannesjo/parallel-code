@@ -897,7 +897,183 @@ describe('a locked worktree', () => {
       `The worktree ${worktreePath} was not deleted, as Git could not say whether it is locked: ` +
         'fatal: not a git repository',
     );
+    await expect(removeWorktree(root, 'task/locked', false, worktreePath)).rejects.toThrow(
+      `Fix that in ${root} and try again. If you cannot, delete the folder yourself, turn off ` +
+        "branch deletion in the project's settings and close the task in the app.",
+    );
     expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+
+    // The way out that the message names, for a repository that is gone for good.
+    fs.rmSync(worktreePath, { recursive: true });
+    await expect(removeWorktree(root, 'task/locked', false, worktreePath)).resolves.toBeUndefined();
+  });
+
+  it.skipIf(process.platform === 'win32')('stays with a git that does not list locks', async () => {
+    const { root, worktreePath, notes } = await lockedWorktree('--reason', 'an agent works here');
+    // As git before 2.31.
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-old-git-'));
+    tempDirs.push(bin);
+    const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const script = `#!/bin/sh
+[ "$1 $2" = "worktree list" ] || exec "${realGit}" "$@"
+"${realGit}" "$@" | sed '/^locked/d'
+`;
+    fs.writeFileSync(path.join(bin, 'git'), script, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
+    expect(git(root, ['worktree', 'list', '--porcelain'])).not.toContain('locked an agent');
+
+    await expect(removeWorktree(root, 'task/locked', true, worktreePath)).rejects.toThrow(
+      `The worktree ${worktreePath} is locked (an agent works here), so it was not deleted.`,
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('stays after its project was moved', async () => {
+    const { root, worktreePath } = await lockedWorktree('--reason', 'an agent works here');
+    // Git goes on listing the worktree where it was.
+    const listed = fs.realpathSync.native(worktreePath);
+    const moved = `${root}-moved`;
+    fs.renameSync(root, moved);
+    tempDirs.push(moved);
+    const movedWorktree = path.join(moved, '.worktrees', 'task', 'locked');
+    const notes = path.join(movedWorktree, 'notes.txt');
+
+    await expect(removeWorktree(moved, 'task/locked', true, movedWorktree)).rejects.toThrow(
+      `The worktree ${movedWorktree} is locked (an agent works here), so it was not deleted. ` +
+        `To delete it, run \`git worktree unlock "${listed}"\` in ${moved} and try again.`,
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+
+    git(moved, ['worktree', 'unlock', listed]);
+    await removeWorktree(moved, 'task/locked', true, movedWorktree);
+    expect(fs.existsSync(movedWorktree)).toBe(false);
+    expect(git(moved, ['branch', '--list', 'task/locked'])).toBe('');
+  });
+
+  it('is found by its folder when its .git file is gone', async () => {
+    const { root, worktreePath, notes } = await lockedWorktree();
+    fs.rmSync(path.join(worktreePath, '.git'));
+    await expect(removeWorktree(root, 'task/locked', true, worktreePath)).rejects.toThrow(
+      'is locked',
+    );
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('does not keep another one', async () => {
+    const { root, notes } = await lockedWorktree();
+    const { path: other } = await createWorktree(root, 'task/other', []);
+    await removeWorktree(root, 'task/other', true, other);
+    expect(fs.existsSync(other)).toBe(false);
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('stays in a copy of its project', async () => {
+    const { root, worktreePath } = await lockedWorktree();
+    const copy = `${root}-copy`;
+    fs.cpSync(root, copy, { recursive: true, verbatimSymlinks: true });
+    tempDirs.push(copy);
+    const copied = path.join(copy, path.relative(root, worktreePath));
+    await expect(removeWorktree(copy, 'task/locked', true, copied)).rejects.toThrow('is locked');
+    expect(fs.readFileSync(path.join(copied, 'notes.txt'), 'utf8')).toBe('mine\n');
+  });
+
+  it('does not keep an older one whose name in git it got', async () => {
+    const root = initRepository();
+    const { path: older } = await createWorktree(root, 'task/same', []);
+    const moved = `${root}-moved`;
+    fs.renameSync(root, moved);
+    tempDirs.push(moved);
+    // Git forgets the older one, as it is not where it was, and gives its name to the next.
+    git(moved, ['worktree', 'prune']);
+    const { path: newer } = await createWorktree(moved, 'feature/same', []);
+    git(moved, ['worktree', 'lock', newer]);
+
+    const olderNow = path.join(moved, path.relative(root, older));
+    await removeWorktree(moved, 'task/same', true, olderNow);
+    expect(fs.existsSync(olderNow)).toBe(false);
+    expect(fs.existsSync(newer)).toBe(true);
+  });
+
+  describe('inside the worktree of a task', () => {
+    /** A task's worktree with a locked one at `inside`, which holds a file git has no copy of. */
+    async function withLockedInside(inside: string) {
+      const root = initRepository();
+      const { path: worktreePath } = await createWorktree(root, 'task/outer', []);
+      const inner = path.join(worktreePath, inside);
+      git(root, ['worktree', 'add', '--quiet', '-b', 'inner', inner]);
+      fs.writeFileSync(path.join(inner, 'notes.txt'), 'mine\n');
+      git(root, ['worktree', 'lock', '--reason', 'keep', inner]);
+      return { root, worktreePath, inner, listed: fs.realpathSync.native(inner) };
+    }
+
+    it.each<[string, () => void]>([
+      ['here', () => undefined],
+      ['on Windows', actAsOnWindows],
+    ])('keeps both until it is unlocked %s', async (_where, arrange) => {
+      const { root, worktreePath, inner, listed } = await withLockedInside('review');
+      arrange();
+
+      await expect(removeWorktree(root, 'task/outer', true, worktreePath)).rejects.toThrow(
+        `The worktree ${worktreePath} was not deleted, as the worktree review inside it is ` +
+          `locked (keep). To delete both, run \`git worktree unlock "${listed}"\` in ${root} ` +
+          'and try again.',
+      );
+      expect(fs.readFileSync(path.join(inner, 'notes.txt'), 'utf8')).toBe('mine\n');
+
+      git(root, ['worktree', 'unlock', listed]);
+      await removeWorktree(root, 'task/outer', true, worktreePath);
+      expect(fs.existsSync(worktreePath)).toBe(false);
+    });
+
+    it.each<[string, (project: string, outer: string) => void]>([
+      ['', () => undefined],
+      [
+        ' and only the outer one repaired',
+        (project, outer) => git(project, ['worktree', 'repair', outer]),
+      ],
+      [
+        ' and the .git file of the outer one lost',
+        (_project, outer) => fs.rmSync(path.join(outer, '.git')),
+      ],
+    ])('keeps both after the project was moved%s', async (_what, arrange) => {
+      const { root, listed } = await withLockedInside('review');
+      const moved = `${root}-moved`;
+      fs.renameSync(root, moved);
+      tempDirs.push(moved);
+      const outer = path.join(moved, '.worktrees', 'task', 'outer');
+      arrange(moved, outer);
+      await expect(removeWorktree(moved, 'task/outer', true, outer)).rejects.toThrow(
+        `git worktree unlock "${listed}"`,
+      );
+      expect(fs.readFileSync(path.join(outer, 'review', 'notes.txt'), 'utf8')).toBe('mine\n');
+    });
+
+    // Claude Code locks those of its sub agents, and leaves the locks behind when it is killed.
+    it.each(['.claude/worktrees/agent-1', 'packages/app/.claude/worktrees/agent-1'])(
+      'does not keep the task when an agent made it (%s)',
+      async (inside) => {
+        const { root, worktreePath } = await withLockedInside(inside);
+        await removeWorktree(root, 'task/outer', true, worktreePath);
+        expect(fs.existsSync(worktreePath)).toBe(false);
+      },
+    );
+
+    it('keeps both when it is inside the worktree of an agent', async () => {
+      const { root, worktreePath, inner } = await withLockedInside(
+        '.claude/worktrees/agent-1/review',
+      );
+      await expect(removeWorktree(root, 'task/outer', true, worktreePath)).rejects.toThrow(
+        'inside it is locked (keep)',
+      );
+      expect(fs.readFileSync(path.join(inner, 'notes.txt'), 'utf8')).toBe('mine\n');
+    });
+
+    it('does not keep the task once its folder is gone', async () => {
+      const { root, worktreePath, inner } = await withLockedInside('review');
+      fs.rmSync(inner, { recursive: true });
+      await removeWorktree(root, 'task/outer', true, worktreePath);
+      expect(fs.existsSync(worktreePath)).toBe(false);
+    });
   });
 });
 
