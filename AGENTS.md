@@ -33,6 +33,7 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 - Keep strict TypeScript; use `unknown` and narrow it instead of introducing `any`. Lint treats warnings as failures, including non-null assertions.
 - Use the existing loggers in `src/lib/log.ts` (desktop renderer) and `electron/log.ts` (main). Lint permits `console.warn` and `console.error`, but rejects other console methods unless explicitly exempted.
 - Follow the existing store domain modules. `src/store/core.ts` owns the main store; `src/store/store.ts` re-exports domain operations. The store never imports `src/components/`; logic that both need belongs in `src/store/` or `src/lib/`.
+- Lint fails when a source file passes 800 lines, or its own limit in `eslint.size-limits.js` for files that were already larger. Move something out by subject instead of raising a limit, and lower the limit after a split.
 - Electron TypeScript uses NodeNext resolution: follow existing relative imports with `.js` suffixes.
 - Desktop renderer/main communication uses Electron IPC. The phone UI uses the existing HTTP/WebSocket API. Renderer imports of backend code are restricted to the shared modules allowed in `.dependency-cruiser.cjs`.
 
