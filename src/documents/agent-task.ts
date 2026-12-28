@@ -128,7 +128,8 @@ export async function disposeHiddenAgentTasks(projectId: string): Promise<void> 
   );
 }
 
-async function disposeHiddenAgentTask(taskId: string): Promise<void> {
+/** Ends one hidden task's sessions and forgets it. Whatever shows it must be closed first. */
+export async function disposeHiddenAgentTask(taskId: string): Promise<void> {
   const task = store.tasks[taskId];
   if (!task) return;
   const agentIds = [...task.agentIds];

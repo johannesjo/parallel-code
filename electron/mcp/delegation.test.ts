@@ -501,6 +501,25 @@ describe('delegation authority and creation', () => {
     expect(service.capabilities(pageTask)).toBeUndefined();
   });
 
+  it('lets an unlinked page agent start again, but no other closed task', async () => {
+    const chat = 'kanban-agent-project';
+    const page = { gitIsolation: 'none', worktreePath: '/repo', branchName: '' } as const;
+    await register(chat, { ...page, delegationPaused: true });
+    await service.request({ action: 'unregister', taskId: chat });
+    expect(service.capabilities(chat)).toBeUndefined();
+
+    await register(chat, page);
+    expect(service.capabilities(chat)).toMatchObject({ profile: 'page', canCreate: true });
+    // A new session: the old one's pause went with it.
+    await expect(service.request({ action: 'state', taskId: chat })).resolves.toMatchObject({
+      paused: false,
+    });
+
+    await register('closed');
+    await service.request({ action: 'unregister', taskId: 'closed' });
+    await expect(register('closed')).rejects.toThrow('Task is closing');
+  });
+
   it("drops a direct Docker task's checkout mark when the task closes", async () => {
     const checkout = '/direct-docker-checkout';
     const worktree = '/external/docker-worktree';

@@ -17,8 +17,9 @@ import {
   isTaskBackgrounded,
   isTaskSnoozedUntilCi,
 } from '../store/background-tasks';
+import { projectChatFollows } from '../store/project-page-chat';
 import { waitedTaskName } from '../store/snooze-until-task';
-import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 
 const tinted = (color: string) => ({ ...badgeStyle(color), ...rowChipBox });
 const neutral = { ...neutralBadgeStyle, ...rowChipBox };
@@ -157,7 +158,7 @@ export function TaskRoutineBadges(props: { task: Task }) {
       <Show when={props.task.externalWorktree}>
         <span style={neutral}>Imported</span>
       </Show>
-      <Show when={coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task)}>
+      <Show when={projectChatFollows(props.task)}>
         <span
           style={neutral}
           title={

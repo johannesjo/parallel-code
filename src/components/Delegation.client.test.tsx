@@ -6,6 +6,7 @@ import { IPC } from '../../electron/ipc/channels';
 import type { DelegationState } from '../../electron/shared/delegation-types';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
+import { askForProjectChat, resetProjectPageChat } from '../store/project-page-chat';
 import type { Task } from '../store/types';
 import { DelegationPanel } from './DelegationPanel';
 import { SubTaskStrip } from './SubTaskStrip';
@@ -73,6 +74,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
+  resetProjectPageChat();
   vi.clearAllMocks();
   setDelegationStates('parent', { attempts: [], messages: [], paused: false });
 });
@@ -762,8 +764,21 @@ it('lets the user take back a task they handed to Project chat', async () => {
   expect(section()).toBeNull();
 });
 
+it('says nothing of Project chat on a task that an unlinked one started', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    args?.action === 'state' ? state : {},
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(document.querySelector('.delegation-coordinator')).toBeNull();
+  askForProjectChat('project');
+  expect(document.querySelector('.delegation-coordinator')).not.toBeNull();
+});
+
 it('offers no Take back for a task Project chat started itself', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  askForProjectChat('project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) =>
     args?.action === 'state' ? state : {},
   );
@@ -775,6 +790,7 @@ it('offers no Take back for a task Project chat started itself', async () => {
 
 it('lets the user stop and allow Project chat messages to a task it started', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  askForProjectChat('project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) => {
     if (args?.action === 'holdCoordinatorMessages')
       state = { ...state, coordinatorMessagesHeld: args.held === true };

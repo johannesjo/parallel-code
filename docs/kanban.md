@@ -141,6 +141,14 @@ says how many tasks need you.
   the project's settings: what Project chat may do without asking you, whether
   it keeps running and sends itself task reports, and its chat and strategist
   models. Changes there apply at once; the models from its next session.
+- **Unlink Project chat…**, in the same menu and in the project's menu in the
+  sidebar, is for a project where you don't use the chat. It ends the chat's
+  session, drops the messages that still wait there and turns off the schedules
+  that send it prompts. Its task proposals and tasks in line become ideas on the
+  Board; a schedule it proposed stays on the **Schedules** tab, off. The chat
+  doesn't start again until you open it, and **Hide projects with no task and no
+  Project chat** can then hide the project in the sidebar, once you move on to
+  another project. Tasks the chat started stay open, and its settings are kept.
 - The project's goals, standing instructions and open decisions are on the
   project page's **Context** tab. Edit them in **Memory**.
 - What the project's agents suggest to remember appears under **Proposed**,
@@ -237,7 +245,8 @@ Board only when it needs you:
   side, with the same prompt box, cards and menu as on Plan, and focuses its
   prompt box. Whose chat: the one last opened under the Board's current
   project filter, else the project the filter shows, else the last one
-  opened, else the first code project. The shortcut, the panel's close button
+  opened, else the first code project, one that already has a chat first. The
+  shortcut, the panel's close button
   or Escape (outside the terminal and fields) closes it, as does leaving the
   Board. **Open Plan** in the panel's header switches to Plan for a longer
   planning session.

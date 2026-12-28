@@ -475,7 +475,9 @@ export class DelegationService {
         throw new DelegationError('Task is not a worktree of this project');
       validateBranchName(input.branchName, 'branchName');
     }
-    const previous = this.tasks.get(input.taskId);
+    const known = this.tasks.get(input.taskId);
+    // A page agent keeps its id: one the user unlinked and starts again is a new session.
+    const previous = known?.closed && isProjectPageAgentTaskId(input.taskId) ? undefined : known;
     if (
       previous &&
       (previous.projectId !== input.projectId ||
@@ -2215,8 +2217,8 @@ export class DelegationService {
   /**
    * A closed task can no longer create children, so its replay entries (which hold
    * full prompts) and launch attempts are unreachable. The closed authority record
-   * itself stays: it is what stops a late register from reviving the task. A closed
-   * independent task also frees its creator's slot.
+   * itself stays: it is what stops a late register from reviving the task, except for a
+   * page agent, which can start again. A closed independent task also frees its creator's slot.
    */
   private forgetLaunches(taskId: string): void {
     const prefix = `${taskId}:`;

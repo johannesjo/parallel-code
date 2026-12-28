@@ -1,7 +1,8 @@
 // Project chat on the running-tasks Board: its shortcut or a Needs you card
 // opens one project's chat in a panel over the lanes. The Board shows every
 // project, so it picks whose chat: the one last opened under the current project
-// filter, else the filtered project, else the last one opened, else the first.
+// filter, else the filtered project, else the last one opened, else the first with a chat,
+// else the first.
 // Not saved: a restart starts from the filter again.
 
 import { createSignal } from 'solid-js';
@@ -10,6 +11,7 @@ import { getTaskAttentionState } from './taskStatus';
 import { store } from './core';
 import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
+import { hasProjectChat } from './project-page-chat';
 import { boardShown } from './project-pages';
 import { codeProjects, isPlannableProject } from './projects';
 import { taskProjectFilter } from './task-project-filter';
@@ -41,7 +43,8 @@ export function boardChatProjectId(): string | null {
   if (pick && pick.filter === filter && isPlannableProject(pick.projectId)) return pick.projectId;
   if (isPlannableProject(filter)) return filter;
   if (pick && isPlannableProject(pick.projectId)) return pick.projectId;
-  return boardChatProjects()[0]?.id ?? null;
+  const projects = boardChatProjects();
+  return (projects.find((p) => hasProjectChat(p.id)) ?? projects[0])?.id ?? null;
 }
 
 /** Shows this project's chat in the panel, now if it is open, else when it next opens. */
@@ -70,6 +73,12 @@ export function openBoardChat(projectId = boardChatProjectId()): void {
 
 export function closeBoardChat(): void {
   setOpen(false);
+}
+
+/** For a chat the user unlinks: closes the panel if it shows it, and no longer picks it. */
+export function forgetBoardChat(projectId: string): void {
+  if (boardChatShows(projectId)) closeBoardChat();
+  if (picked()?.projectId === projectId) setPicked(null);
 }
 
 /** Whether the keyboard is in the chat panel, whose task is not the Board's active one. */
