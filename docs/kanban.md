@@ -296,9 +296,13 @@ see the tasks first.
 **Start tasks you didn't ask for**, in Project chat's settings, is off by
 default: a task Project chat creates after a task report or a scheduled prompt
 waits as a card under **Proposed** in its [Open tasks](#open-tasks) list instead, and
-Project chat is told that it waits for you. Tick it to let those start on their own too. A task in another
-project waits even if you asked for it; with the setting ticked, a dialog asks
-you instead.
+Project chat is told that it waits for you. Tick it to let those start on their own too.
+
+A task in another project needs **Allow agents to start tasks in other projects**
+(Settings → Orchestration), which is off by default: while it is off, the request
+is refused, and neither a card nor a dialog appears. With it on, such a task waits
+as a card even if you asked for it; with **Start tasks you didn't ask for** ticked
+too, a dialog asks you instead.
 
 Each card shows the task's name, the opening of its prompt and, on request, the
 whole prompt:
