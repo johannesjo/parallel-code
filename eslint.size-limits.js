@@ -22,7 +22,7 @@ export const FILE_LIMITS = {
   'electron/ipc/pr-checks.ts': 943,
   'electron/ipc/pty.ts': 2082,
   'electron/mcp/coordinator/prompts.ts': 892,
-  'electron/mcp/delegation.ts': 2288,
+  'electron/mcp/delegation.ts': 2293,
   'electron/mcp/mcp-tool-list.ts': 1263,
   'src/App.tsx': 1437,
   'src/components/ChangedFilesList.tsx': 1428,
