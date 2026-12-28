@@ -229,6 +229,8 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
   );
 }
 
+const CANCELLED: EndReason = { status: 'cancelled', message: 'Cancelled.' };
+
 /** Streams output and settles once the child exits, is cancelled, or times out. */
 function watchCommand(
   child: Child,
@@ -250,7 +252,7 @@ function watchCommand(
       () => kill({ status: 'timed_out', message: `Timed out after ${formatTimeout(timeoutMs)}.` }),
       timeoutMs,
     );
-    const onAbort = () => kill({ status: 'cancelled', message: 'Cancelled.' });
+    const onAbort = () => kill(CANCELLED);
     const finish = (exitCode: number | null, reason: EndReason) => {
       if (settled) return;
       settled = true;
@@ -265,8 +267,7 @@ function watchCommand(
     };
     child.stdout?.on('data', utf8Text(onChunk));
     child.stderr?.on('data', utf8Text(onChunk));
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
+    signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => finish(null, { status: 'error', message: err.message }));
     child.on('close', (code, sig) => finish(code, killed ?? exitOutcome(code, sig)));
     // 'close' also waits for a server the command left running in the
@@ -296,6 +297,8 @@ function runCommand(
   signal: AbortSignal,
   deps: SpawnDeps,
 ): Promise<RunOutcome> {
+  // Cancelled while git was read. The worktree may be going away.
+  if (signal.aborted) return Promise.resolve({ ...CANCELLED, exitCode: null, outputTail: '' });
   // Spawning in a missing cwd reports ENOENT for the shell, which misleads.
   if (!existsSync(request.worktreePath)) {
     return Promise.resolve(failedToStart(`Worktree directory is missing: ${request.worktreePath}`));

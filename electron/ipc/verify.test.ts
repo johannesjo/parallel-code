@@ -253,6 +253,25 @@ describe('verification runner', () => {
     expect(r.cancel('t1')).toBe(false);
   });
 
+  it('never starts the command of a run cancelled while git was read', async () => {
+    const spawnImpl = vi.fn();
+    const r = createVerificationRunner({
+      shell: '/bin/sh',
+      spawnImpl: spawnImpl as unknown as typeof spawn,
+    });
+    const pending = r.start({
+      key: 't1',
+      taskId: 't1',
+      worktreePath: tmpDir(),
+      command: 'echo never',
+      // It has its slot and reads the git state next.
+      onStart: () => void queueMicrotask(() => r.cancel('t1')),
+    });
+
+    expect(await pending).toMatchObject({ status: 'cancelled', exitCode: null, outputTail: '' });
+    expect(spawnImpl).not.toHaveBeenCalled();
+  });
+
   it('starting a run for the same key cancels the previous one', async () => {
     const r = runner();
     const first = r.start({ key: 't1', taskId: 't1', worktreePath: tmpDir(), command: 'sleep 30' });

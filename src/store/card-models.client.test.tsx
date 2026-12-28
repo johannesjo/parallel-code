@@ -242,6 +242,15 @@ describe('runModelCard', () => {
     expect(prompt).toContain('src/a.ts: no-unused-vars');
   });
 
+  it('keeps its values and asks no model when the coordinator is closing the task', async () => {
+    setStore('cardDefinitions', 0, 'source', { ...CARD.source, checkId: 'lint' } as never);
+    const message = 'Not started: the task is being closed.';
+    mockInvoke.mockResolvedValueOnce({ run: { status: 'cancelled', outputTail: '', message } });
+    await runModelCard('t1', 'risks');
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(getModelCardRun('t1', 'risks')).toEqual({ error: message });
+  });
+
   describe('while its check waits for a slot', () => {
     const PASSED = { run: { status: 'passed', exitCode: 0, outputTail: '' } };
     const run = () => getModelCardRun('t1', 'risks');

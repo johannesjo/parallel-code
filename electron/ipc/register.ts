@@ -98,6 +98,7 @@ import {
   suiteRunKey,
 } from './card-check.js';
 import { runScheduleCheck } from './schedule-check.js';
+import { closingVerificationRun } from '../shared/verification-run.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
 import {
@@ -1678,6 +1679,7 @@ If you allow it, this agent session can start more tasks in that project until t
     assertOptionalBoolean(args.lowPriority, 'lowPriority');
     const channel = `channel:${args.onOutput.__CHANNEL_ID__}`;
     const startChannel = args.onStart && `channel:${args.onStart.__CHANNEL_ID__}`;
+    if (mcp.coordinator()?.isTaskClosing(args.taskId)) return closingVerificationRun(args.command);
     return verificationRunner.start({
       // Check-suite checks have their own keys so they never cancel a manual run.
       key: args.checkSuite ? suiteRunKey(args.taskId, args.checkId) : args.taskId,
@@ -1722,6 +1724,8 @@ If you allow it, this agent session can start more tasks in that project until t
     if (args.askedByUser !== true && sandboxedWorktreeOf(worktreePath) !== null)
       throw new Error("A Docker task's checks run only when you ask for them.");
     const startChannel = args.onStart && `channel:${args.onStart.__CHANNEL_ID__}`;
+    if (mcp.coordinator()?.isTaskClosing(args.taskId))
+      return { run: closingVerificationRun(args.command) };
     return runCardCheck(verificationRunner, {
       key: cardRunKey(args.taskId, args.cardId),
       taskId: args.taskId,

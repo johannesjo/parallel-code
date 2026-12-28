@@ -95,6 +95,17 @@ describe('runCardCheck', () => {
 });
 
 describe('cancelTaskRuns', () => {
+  it('stops a card check that was asked for just before', async () => {
+    const own = createVerificationRunner({ shell: '/bin/sh' });
+    const asked = request('touch ran', { key: cardRunKey('t1', 'todos'), mode: 'exit-code' });
+    const check = runCardCheck(own, asked);
+
+    cancelTaskRuns(own, 't1');
+
+    expect((await check).run.status).toBe('cancelled');
+    expect(fs.existsSync(path.join(asked.worktreePath, 'ran'))).toBe(false);
+  });
+
   it("stops a task's verify, suite and card runs, and no other task's", async () => {
     const all = createVerificationRunner({ shell: '/bin/sh' });
     const start = (key: string) =>

@@ -6,6 +6,7 @@
 
 import { createStore, produce } from 'solid-js/store';
 import { BRIEF_MODELS } from '../../electron/shared/task-name-model';
+import { CLOSING_RUN_MESSAGE } from '../../electron/shared/verification-run';
 import { buildCardPrompt, parseCardResponse } from '../lib/card-model';
 import type { CardDefinition, CardValues, ModelInput } from '../lib/cards';
 import { diffFingerprint } from '../lib/diff-excerpt';
@@ -101,6 +102,8 @@ async function checkInput(
     askedByUser,
     onStart,
   }).finally(() => (ended = true));
+  // Refused as the coordinator is closing the task: nothing for the model to explain.
+  if (run.message === CLOSING_RUN_MESSAGE) throw new Error(run.message);
   setRun(key, { running: true });
   return { name: check.name, status: run.status, output: run.outputTail };
 }

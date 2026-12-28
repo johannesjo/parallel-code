@@ -194,6 +194,28 @@ describe('runTaskVerification', () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'keeps the previous result when the coordinator is closing the task (background: %s)',
+    async (background) => {
+      const previous = finishedRun({ status: 'failed', exitCode: 1, outputTail: '1 failed\n' });
+      setStore('tasks', 't1', 'verificationRun', previous);
+      mockInvoke.mockResolvedValueOnce(
+        finishedRun({
+          status: 'cancelled',
+          exitCode: null,
+          outputTail: '',
+          message: 'Not started: the task is being closed.',
+        }),
+      );
+
+      const run = await runTaskVerification('t1', { background });
+
+      expect(run?.status).toBe('cancelled');
+      expect(store.tasks.t1.verificationRun).toEqual(previous);
+      expect(getVerificationOutput('t1')).toBe('1 failed\n');
+    },
+  );
+
   it('lets a newer run win over the cancelled run it replaced', async () => {
     let resolveFirst: (run: VerificationRun) => void = () => {};
     let resolveSecond: (run: VerificationRun) => void = () => {};
