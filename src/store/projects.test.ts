@@ -162,6 +162,7 @@ describe('relinkProject tasks', () => {
     expect(store.tasks.one.worktreePath).toBe('/new/.worktrees/one');
     expect(store.tasks.two.worktreePath).toBe('/new/.worktrees/two');
     expect(store.notification).toContain('Restart Parallel Code');
+    expect(store.notification).toContain('Claude starts new conversations');
   });
 
   it('names the tasks whose worktree is not in the new folder and leaves them alone', async () => {

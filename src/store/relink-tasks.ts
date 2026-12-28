@@ -74,7 +74,11 @@ export function reportRelinkedTasks({ moved, lost }: RelinkedTasks): void {
   // shortcut: running agents and the main process keep the folder they started with —
   // move them live if restarting the app turns out to be too much to ask.
   if (moved.length > 0) {
-    parts.push('Restart Parallel Code so that open tasks work in the new folder.');
+    // Claude keeps its conversations by folder; those from the old one stay on disk.
+    parts.push(
+      'Restart Parallel Code so that open tasks work in the new folder. ' +
+        'Claude starts new conversations there.',
+    );
   }
   if (lost.length > 0) {
     const names = lost.map((task) => `“${task.name}”`).join(', ');

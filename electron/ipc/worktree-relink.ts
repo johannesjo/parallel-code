@@ -60,6 +60,15 @@ function repairable(commonDir: string, places: string[]): string[] {
   });
 }
 
+/** The project folder a worktree was in, and the rest of its path after `.worktrees`. */
+function splitPlace(worktreePath: string): { root: string; rest: string } | null {
+  const parts = worktreePath.split(/[\\/]/);
+  const at = parts.lastIndexOf(WORKTREES_FOLDER);
+  if (at === -1 || at === parts.length - 1) return null;
+  const root = worktreePath.slice(0, parts.slice(0, at).join('/').length);
+  return { root, rest: parts.slice(at + 1).join('/') };
+}
+
 /**
  * Where a worktree is now: its old place if it is still there, else the same place under
  * the new root. The part after `.worktrees` is enough for that, so a project linked to a
@@ -67,10 +76,9 @@ function repairable(commonDir: string, places: string[]): string[] {
  */
 function currentPlace(projectRoot: string, oldPath: string): string | null {
   if (gitDirOf(oldPath)) return oldPath;
-  const parts = oldPath.split(/[\\/]/);
-  const at = parts.lastIndexOf(WORKTREES_FOLDER);
-  if (at === -1 || at === parts.length - 1) return null;
-  const moved = worktreePathFor(projectRoot, parts.slice(at + 1).join('/'));
+  const old = splitPlace(oldPath);
+  if (!old) return null;
+  const moved = worktreePathFor(projectRoot, old.rest);
   return gitDirOf(moved) ? moved : null;
 }
 
@@ -81,6 +89,32 @@ async function reconnect(projectRoot: string, places: string[]): Promise<void> {
   } catch (err) {
     logWarn('git', 'could not reconnect every worktree of a moved project', {
       projectRoot,
+      err: errMessage(err),
+    });
+  }
+}
+
+/**
+ * Points a worktree's links to shared files, such as `.env`, at the project's new folder.
+ * `createWorktree` links them by their full path, so they still name the folder the project
+ * was in. Links to anything else, and ones the new folder has no file for, stay as they are.
+ */
+function repointSharedLinks(oldPath: string, place: string, projectRoot: string): void {
+  const oldRoot = splitPlace(oldPath)?.root;
+  if (!oldRoot) return;
+  try {
+    for (const entry of fs.readdirSync(place, { withFileTypes: true })) {
+      const link = path.join(place, entry.name);
+      if (!entry.isSymbolicLink()) continue;
+      if (fs.readlinkSync(link) !== path.join(oldRoot, entry.name)) continue;
+      const shared = path.join(projectRoot, entry.name);
+      if (!fs.existsSync(shared)) continue;
+      fs.unlinkSync(link);
+      fs.symlinkSync(shared, link);
+    }
+  } catch (err) {
+    logWarn('git', 'could not renew the shared links of a moved worktree', {
+      place,
       err: errMessage(err),
     });
   }
@@ -116,6 +150,7 @@ export async function relocateWorktrees(
   return places.map((place, i) => {
     if (place === null || !belongsTo(commonDir, place)) return null;
     const { path: oldPath, docker } = worktrees[i];
+    if (place !== oldPath) repointSharedLinks(oldPath, place, projectRoot);
     if (docker && (place !== oldPath || lost.includes(place))) {
       // The mark holds the git dirs the folder had, which moved.
       forgetSandboxedWorktree(place);

@@ -63,6 +63,28 @@ describe('relocateWorktrees', () => {
     expect(listed).not.toContain(old);
   });
 
+  it('points the links to shared files at the new folder, and no others', async () => {
+    const old = makeRepo('old', ['task/one']);
+    const moved = path.join(dir, 'moved');
+    const elsewhere = path.join(dir, 'elsewhere');
+    for (const name of ['.env', 'gone']) fs.writeFileSync(path.join(old, name), `from ${name}`);
+    fs.writeFileSync(elsewhere, 'from elsewhere');
+    const inTask = (name: string) => path.join(moved, '.worktrees/task/one', name);
+    // As createWorktree links them, but for the last one, which someone made by hand.
+    for (const name of ['.env', 'gone'])
+      fs.symlinkSync(path.join(old, name), path.join(old, '.worktrees/task/one', name));
+    fs.symlinkSync(elsewhere, path.join(old, '.worktrees/task/one/own'));
+    fs.rmSync(path.join(old, 'gone'));
+    fs.renameSync(old, moved);
+
+    await relocateWorktrees(moved, [host(`${old}/.worktrees/task/one`)]);
+
+    expect(fs.readFileSync(inTask('.env'), 'utf8')).toBe('from .env');
+    expect(fs.readlinkSync(inTask('.env'))).toBe(path.join(moved, '.env'));
+    expect(fs.readlinkSync(inTask('gone'))).toBe(path.join(old, 'gone'));
+    expect(fs.readlinkSync(inTask('own'))).toBe(elsewhere);
+  });
+
   it('keeps a worktree outside the project where it is and reconnects it', async () => {
     const old = makeRepo('old', []);
     const outside = path.join(dir, 'outside');
