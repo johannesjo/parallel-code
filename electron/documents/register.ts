@@ -38,6 +38,8 @@ import {
 import {
   onQuickEditWarning,
   openQuickEdit,
+  pauseClosedQuickEdits,
+  resumeQuickEditSync,
   stopAllQuickEditSyncs,
   stopQuickEditSync,
   syncQuickEditForAgent,
@@ -78,11 +80,13 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     assertString(args.key, 'key');
     const projectRoot = projectRootArg(args);
     startDocumentWatcher(win, args.key, projectRoot, validateDocumentPath(args.documentPath));
+    resumeQuickEditSync(projectRoot);
   });
 
   ipcMain.handle(IPC.StopDocumentWatcher, (_e, args) => {
     assertString(args.key, 'key');
     stopDocumentWatcher(args.key);
+    pauseClosedQuickEdits();
   });
 
   ipcMain.handle(IPC.OpenQuickEdit, (_e, args) => {

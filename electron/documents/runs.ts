@@ -312,6 +312,7 @@ export async function writeDocumentBlock(
 }
 
 interface DocumentWatcher {
+  projectRoot: string;
   fsWatcher: fs.FSWatcher | null;
   debounce: ReturnType<typeof setTimeout> | null;
   poll: ReturnType<typeof setInterval>;
@@ -367,6 +368,7 @@ export function startDocumentWatcher(
   }
 
   watchers.set(key, {
+    projectRoot,
     fsWatcher,
     debounce: null,
     // HEAD and dirty state change without touching the document (commits in
@@ -386,6 +388,11 @@ export function stopDocumentWatcher(key: string): void {
   clearInterval(entry.poll);
   entry.fsWatcher?.close();
   watchers.delete(key);
+}
+
+/** Whether a view shows a document of this project; each view keeps a watcher while it does. */
+export function isDocumentWatched(projectRoot: string): boolean {
+  return [...watchers.values()].some((entry) => entry.projectRoot === projectRoot);
 }
 
 export function stopAllDocumentWatchers(): void {

@@ -6,7 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { ANNOTATIONS_REL_PATH } from './annotations.js';
-import { quickEditBase, stopQuickEditSync, syncedRecord } from './quick-edit.js';
+import { flushQuickEdit, quickEditBase, stopQuickEditSync, syncedRecord } from './quick-edit.js';
 
 const RUNS_REL_PATH = path.join('.parallel', 'runs');
 const TOUR_NOTES_REL_PATH = path.join('.parallel', 'tour-notes.json');
@@ -83,9 +83,10 @@ function copyIsSynced(root: string): boolean {
 }
 
 /**
- * Stops a quick edit's sync, writing its last edit to the original, then
- * deletes the copy unless it holds work of its own or an edit the original
- * never got. Returns whether it deleted. Clash files beside the copy stay.
+ * Writes a quick edit's last edit to the original, then stops its sync and
+ * deletes the copy, unless it holds work of its own or an edit the original
+ * never got. A copy that is kept stays in step. Returns whether it deleted.
+ * Clash files beside the copy stay.
  */
 export function discardUnusedQuickEdit(dataDir: string, projectRoot: string): boolean {
   const root = path.resolve(projectRoot);
@@ -93,7 +94,8 @@ export function discardUnusedQuickEdit(dataDir: string, projectRoot: string): bo
   const doomed = `${root}.discarding`;
   // Gone already, or renamed by a delete that failed halfway: nothing is left to keep.
   if (fs.existsSync(root)) {
-    if (!stopQuickEditSync(root) || holdsWork(root) || !copyIsSynced(root)) return false;
+    if (!flushQuickEdit(root) || holdsWork(root) || !copyIsSynced(root)) return false;
+    stopQuickEditSync(root);
     // Renamed first, so a copy is whole or gone: a folder held open (Windows) throws
     // here, before anything is deleted, and reopening finds the copy intact.
     fs.rmSync(doomed, { recursive: true, force: true });

@@ -34,9 +34,13 @@ the document.
    A document opens as a **quick edit**, so nothing is committed beside the file: the
    workspace runs on a private
    copy in its own repository under the app's data folder (`quick-edits/`), and the copy and
-   the original are kept in step both ways while the app runs (polled every 700 ms), and
-   brought level again on every open, so edits made while the app was closed carry over
-   from either side. When both sides changed since the last sync, the original wins; the
+   the original are kept in step both ways while the app runs, and brought level again on
+   every open, so edits made while the app was closed carry over from either side.
+   The sync polls every 700 ms while a view shows the document. Closing the view saves the last edits and then stops the polling; a write to the copy or the
+   original starts it again until both are level. It keeps polling while an edit cannot
+   reach the original, or where the system cannot watch the two folders. When the original's
+   folder is gone and no edit is waiting, the sync rests until you open the document again.
+   When both sides changed since the last sync, the original wins; the
    copy's version is saved beside the copy's repository as `<id>.conflict-<time>.<ext>`, one file per clash.
    The app shows a notification naming that file, whether the clash is found at open or while
    the copy is open, and logs a warning. Those files stay until you delete them. A missing

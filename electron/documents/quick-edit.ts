@@ -9,6 +9,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { git } from './git.js';
+import { isDocumentWatched } from './runs.js';
 import { isDocument, prepareDocumentProject, starterContent } from './setup.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import type { QuickEditTarget } from './types.js';
@@ -19,7 +20,9 @@ const QUICK_EDIT_DIR = 'quick-edits';
  * Polling, not `fs.watch`: git checkouts and editors replace the file, which a
  * watch on it loses. Not `fs.watchFile` either: its first stat is taken
  * asynchronously, so a write landing before it is never reported. Comparing the
- * bytes each tick costs three reads of one document.
+ * bytes each tick costs three reads of one document. That adds up over every
+ * document opened in a session, so one that no view shows polls only while it
+ * has something to sync (see `pauseClosedQuickEdits`).
  */
 const SYNC_POLL_MS = 700;
 
@@ -29,7 +32,12 @@ interface SyncFiles {
 }
 
 interface Sync extends SyncFiles {
-  timer: ReturnType<typeof setInterval>;
+  /** Null while the sync is paused. */
+  timer: ReturnType<typeof setInterval> | null;
+  /** No view shows the document, so the sync may pause. */
+  closed: boolean;
+  /** What wakes a paused sync; empty while a view shows the document. */
+  watches: fs.FSWatcher[];
   /** A failure repeats every poll until fixed, so it is reported once until a sync works. */
   failing: boolean;
 }
@@ -150,15 +158,106 @@ function reconcileSafely(root: string, sync: Sync): boolean {
   return true;
 }
 
+/** Whether the copy holds an edit the original may lack. */
+function hasUnsyncedEdit(root: string, sync: Sync): boolean {
+  try {
+    const copied = readIfPresent(sync.copy);
+    return copied !== null && !readIfPresent(syncedRecord(root))?.equals(copied);
+  } catch {
+    // Unreadable is not proof that nothing is waiting, and the sync itself reports it.
+    return true;
+  }
+}
+
+function startPolling(root: string, sync: Sync): void {
+  if (sync.timer) return;
+  sync.timer = setInterval(() => poll(root, sync), SYNC_POLL_MS);
+  // Syncing never keeps the app (or a test run) alive on its own.
+  sync.timer.unref();
+}
+
+function stopPolling(sync: Sync): void {
+  if (sync.timer) clearInterval(sync.timer);
+  sync.timer = null;
+}
+
+function stopWatching(sync: Sync): void {
+  for (const watch of sync.watches) watch.close();
+  sync.watches = [];
+}
+
+/** Ends a pause. A closed document's next poll sets up new watches, as a replaced folder needs. */
+function wake(root: string, sync: Sync): void {
+  stopWatching(sync);
+  startPolling(root, sync);
+}
+
+/**
+ * Watches the file's folder, because a watch on the file is lost when it is
+ * replaced. Any name wakes the sync: systems spell names differently, and a
+ * folder moved away reports only its own.
+ */
+function wakeOnChange(root: string, sync: Sync, file: string): fs.FSWatcher {
+  const watch = fs.watch(path.dirname(file), { persistent: false }, () => wake(root, sync));
+  // Such as a folder deleted on Windows.
+  watch.on('error', () => wake(root, sync));
+  return watch;
+}
+
+/** Sets up what wakes a paused sync, or nothing when that fails, which keeps it polling. */
+function watchWhileClosed(root: string, sync: Sync): void {
+  // The original's folder may be gone, such as with its task. Should it come
+  // back, reopening the document brings the copy level.
+  const files = fs.existsSync(path.dirname(sync.source)) ? [sync.copy, sync.source] : [sync.copy];
+  try {
+    for (const file of files) sync.watches.push(wakeOnChange(root, sync, file));
+  } catch {
+    // Such as the system's limit on watches. Not reported, as every poll tries again.
+    stopWatching(sync);
+  }
+}
+
+function poll(root: string, sync: Sync): void {
+  // Only watches from an earlier poll count: macOS starts one a moment after the
+  // call, and a save often lands right behind the close.
+  const watching = sync.watches.length > 0;
+  if (sync.closed && !watching) watchWhileClosed(root, sync);
+  const level = reconcileSafely(root, sync);
+  // An original that is gone would fail for ever; any other failure may pass.
+  const settled = level || (!fs.existsSync(sync.source) && !hasUnsyncedEdit(root, sync));
+  if (watching && settled) stopPolling(sync);
+}
+
 function startSync(root: string, files: SyncFiles): void {
   if (syncs.has(root)) return;
-  const timer = setInterval(() => {
-    const sync = syncs.get(root);
-    if (sync) reconcileSafely(root, sync);
-  }, SYNC_POLL_MS);
-  // Syncing never keeps the app (or a test run) alive on its own.
-  timer.unref();
-  syncs.set(root, { ...files, timer, failing: false });
+  const sync: Sync = { ...files, timer: null, closed: false, watches: [], failing: false };
+  syncs.set(root, sync);
+  startPolling(root, sync);
+}
+
+/**
+ * Saves the last edits of quick edits that no view shows any more; their polling
+ * stops at the next poll that finds nothing left to save. Each stays registered:
+ * a write to either file, such as a save that lands late or an agent's edit,
+ * starts it again until both sides are level.
+ */
+export function pauseClosedQuickEdits(): void {
+  for (const [root, sync] of syncs) {
+    if (sync.closed || isDocumentWatched(root)) continue;
+    sync.closed = true;
+    // From now, so that the poll that may stop it is a full period away.
+    stopPolling(sync);
+    startPolling(root, sync);
+    poll(root, sync);
+  }
+}
+
+/** A view shows the document again, so it polls until that view closes. */
+export function resumeQuickEditSync(root: string): void {
+  const sync = syncs.get(root);
+  if (!sync) return;
+  sync.closed = false;
+  wake(root, sync);
 }
 
 /** Before handing an agent the original path, finish any pending copy and
@@ -175,6 +274,12 @@ export function syncQuickEditForAgent(root: string, sourcePath: string): string 
   }
 }
 
+/** Writes the last changes across. False when that failed; true too when no sync was running. */
+export function flushQuickEdit(root: string): boolean {
+  const sync = syncs.get(root);
+  return !sync || reconcileSafely(root, sync);
+}
+
 /**
  * Stops keeping one quick edit in step; the last changes are written across
  * first. False when that last sync failed; true too when none was running.
@@ -182,7 +287,8 @@ export function syncQuickEditForAgent(root: string, sourcePath: string): string 
 export function stopQuickEditSync(root: string): boolean {
   const sync = syncs.get(root);
   if (!sync) return true;
-  clearInterval(sync.timer);
+  stopPolling(sync);
+  stopWatching(sync);
   syncs.delete(root);
   return reconcileSafely(root, sync);
 }
