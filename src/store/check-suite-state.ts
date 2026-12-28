@@ -16,6 +16,16 @@ export function getCheckSuiteUiState(taskId: string): CheckSuiteUiState {
   return ui[taskId] ?? {};
 }
 
+/**
+ * Whether a check can start on this task. Closing it stops its runs, so one that started
+ * later would go on unseen, maybe in a worktree being deleted. A close that failed leaves
+ * the task open.
+ */
+export function canStartChecks(taskId: string): boolean {
+  const task = store.tasks[taskId];
+  return !!task && task.closingStatus !== 'closing' && task.closingStatus !== 'removing';
+}
+
 export function getTaskChecks(taskId: string): ProjectCheck[] {
   const task = store.tasks[taskId];
   return task ? getProjectChecks(task.projectId) : [];

@@ -2242,6 +2242,41 @@ describe('check runs when a parent closes', () => {
   });
 });
 
+describe('check runs when a task without sub-tasks closes', () => {
+  const ownRuns = ['solo', 'solo:suite:unit', 'solo:card:lint'];
+  const neighborRuns = ['neighbor', 'neighbor:suite:unit', 'neighbor:card:lint'];
+
+  beforeEach(() => {
+    mocks.checkRuns.clear();
+    for (const key of [...ownRuns, ...neighborRuns]) mocks.checkRuns.add(key);
+  });
+
+  it.each([
+    ['an external worktree', { externalWorktree: true }],
+    ['a task in the project checkout', { gitIsolation: 'direct' }],
+  ] as const)(
+    'stops them for %s, which is kept, and none of a task in the same checkout',
+    async (_name, extra) => {
+      const { worktreePath } = await register('solo', extra);
+      await register('neighbor', { ...extra, worktreePath });
+
+      await service.request({ action: 'unregister', taskId: 'solo' });
+
+      expect([...mocks.checkRuns]).toEqual(neighborRuns);
+    },
+  );
+
+  it('stops none when the task turns out to have sub-tasks and is refused', async () => {
+    await register('solo', { delegationParent: true });
+
+    await expect(service.request({ action: 'unregister', taskId: 'solo' })).rejects.toThrow(
+      'Close parent through the detach operation',
+    );
+
+    expect([...mocks.checkRuns]).toEqual([...ownRuns, ...neighborRuns]);
+  });
+});
+
 describe('user handoffs', () => {
   async function setup() {
     await register('pair');

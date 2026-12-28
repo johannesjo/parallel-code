@@ -1915,6 +1915,9 @@ export class DelegationService {
           throw new DelegationError('Close parent through the detach operation');
         this.unregister(taskId);
         this.options.persist();
+        // DeleteTask stops the runs of a task whose worktree goes. One that is kept only gets
+        // here, and with the task gone, nobody could see or stop its runs.
+        cancelTaskRuns(verificationRunner, taskId);
         return { ok: true };
       }
       case 'register':

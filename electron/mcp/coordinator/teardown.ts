@@ -109,6 +109,8 @@ async function killAgentsAndDeleteWorktree(
   if (kept) throw new UnmergedWorkError(kept);
   // The coordinator keeps a task whose removal failed, so that it can be retried.
   if (removalWarning) throw new Error(removalWarning);
+  // The renderer only now learns that the task is gone, so it may have started one meanwhile.
+  cancelTaskRuns(verificationRunner, task.id);
   const warnings = [
     merge?.warning && `Merged into ${merge.mainBranch}. ${merge.warning}`,
     teardownWarning,

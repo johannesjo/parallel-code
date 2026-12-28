@@ -2099,6 +2099,23 @@ describe('Coordinator land_self', () => {
       expect(stopped).toEqual(expect.arrayContaining(allRuns));
     });
 
+    it.each([
+      ['close_task', () => coordinator.closeTask('task-1')],
+      ['land_self', () => coordinator.landSelf('task-1', { verification })],
+    ])('%s stops a run that started while the worktree was deleted', async (_tool, run) => {
+      const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+      vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
+        // Whatever was stopped so far, this run came later.
+        mockVerifyCancel.mockClear();
+        mockVerifyCancelPrefix.mockClear();
+        return {};
+      });
+
+      await run();
+
+      expect(stoppedRuns()).toEqual(allRuns);
+    });
+
     it('stops them although the landed child is then kept for more work', async () => {
       const stopped = await stoppedBeforeDeletion({ kept: ['The branch has more commits.'] });
 
@@ -2107,6 +2124,19 @@ describe('Coordinator land_self', () => {
       );
 
       expect(stopped).toEqual(expect.arrayContaining(allRuns));
+    });
+
+    it.each([
+      ['is kept', { kept: ['The branch has more commits.'] }],
+      ['could not be removed', { removalWarning: 'The folder is in use.' }],
+    ])('stops nothing more once the task %s', async (_outcome, result) => {
+      const stopped = await stoppedBeforeDeletion(result);
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow();
+
+      // The task stays, so a run the user started meanwhile goes on.
+      expect(stopped).toHaveLength(allRuns.length);
+      expect(stoppedRuns()).toHaveLength(allRuns.length);
     });
 
     it('leaves them alone when the merge already finds more work', async () => {

@@ -15,7 +15,7 @@ import {
 import { planChecks, reusableVerifyRun } from '../lib/check-plan';
 import type { VerificationRun } from '../ipc/types';
 import { setStore, store } from './core';
-import { getTaskChecks, isCheckSuiteBusy, putCheck } from './check-suite-state';
+import { canStartChecks, getTaskChecks, isCheckSuiteBusy, putCheck } from './check-suite-state';
 import { runsInDocker } from './docker-task';
 import { isLandedTaskState } from './landing';
 import { saveState } from './persistence';
@@ -128,14 +128,14 @@ async function invokeRun(
 }
 
 /** Runs the project's verify command in the task worktree. Resolves with the
- *  finished run, or undefined when the task has no command to run. */
+ *  finished run, or undefined when the task has no command to run or is closing. */
 export async function runTaskVerification(
   taskId: string,
   options: VerificationRunOptions = {},
 ): Promise<VerificationRun | undefined> {
   const task = store.tasks[taskId];
   const command = getVerifyCommand(taskId);
-  if (!task || !command) return undefined;
+  if (!task || !command || !canStartChecks(taskId)) return undefined;
   const generation = (generations.get(taskId) ?? 0) + 1;
   generations.set(taskId, generation);
   setBackgroundGenerations(taskId, options.background ? generation : undefined);
@@ -194,7 +194,8 @@ export function backgroundVerifyEnabled(taskId: string): boolean {
  * same execution gate as check-suite runs. Resolves with the finished run, or
  * undefined when nothing ran: no new commit, already covered, held, or busy.
  * `stillIdle` is asked again right before the command starts, since the agent
- * may pick work back up while the change is scanned.
+ * may pick work back up while the change is scanned; so is whether the task is
+ * closing.
  */
 export async function runBackgroundVerify(
   taskId: string,
@@ -203,15 +204,16 @@ export async function runBackgroundVerify(
   const task = store.tasks[taskId];
   const check = getTaskChecks(taskId).find((c) => c.id === VERIFY_CHECK_ID);
   if (!task || !check || !backgroundVerifyEnabled(taskId)) return undefined;
-  const idle = () => {
+  const mayStart = () => {
     const current = store.tasks[taskId];
     return (
       stillIdle() &&
+      canStartChecks(taskId) &&
       current?.verificationRun?.status !== 'running' &&
       !(current?.evidence && isCheckSuiteBusy(current.evidence))
     );
   };
-  if (!idle()) return undefined;
+  if (!mayStart()) return undefined;
   // Claimed before the scan, so cancelling during it stops the run from starting.
   const claim = Symbol('background verify');
   scanning.set(taskId, claim);
@@ -222,7 +224,7 @@ export async function runBackgroundVerify(
   const claimed = scanning.get(taskId) === claim;
   if (claimed) scanning.delete(taskId);
   const current = store.tasks[taskId];
-  if (!claimed || !scan || !current || !idle()) return undefined;
+  if (!claimed || !scan || !current || !mayStart()) return undefined;
   if (scan.files.length === 0 || reusableVerifyRun(current.verificationRun, check, scan.headSha)) {
     setHolds(taskId, undefined);
     return undefined;

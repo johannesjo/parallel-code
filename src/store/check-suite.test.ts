@@ -334,6 +334,40 @@ describe('runCheckSuite', () => {
     ]);
   });
 
+  it.each(['closing', 'removing'] as const)(
+    'runs nothing when the task is %s by the end of the scan',
+    async (closingStatus) => {
+      answer(scan());
+      const building = runCheckSuite('t1');
+      setStore('tasks', 't1', 'closingStatus', closingStatus);
+      await building;
+      expect(runCommands()).toEqual([]);
+      expect(store.tasks.t1.evidence).toBeUndefined();
+    },
+  );
+
+  it('starts no further check once the task is closing', async () => {
+    mockInvoke.mockImplementation(async (channel: string, args: { command?: string }) => {
+      if (channel === IPC.GetChangeScan) return scan();
+      if (channel !== IPC.RunTaskVerification) return undefined;
+      // The close found this check finished, so it had nothing to cancel.
+      setStore('tasks', 't1', 'closingStatus', 'closing');
+      return finished(args.command ?? '');
+    });
+    await runCheckSuite('t1');
+    expect(runCommands()).toEqual(['npm run check']);
+    // The close can still be refused; the suite must not look busy for good then.
+    expect(store.tasks.t1.evidence?.assembling).toBe(false);
+  });
+
+  it('goes on after a close that was refused', async () => {
+    answer(scan());
+    const building = runCheckSuite('t1');
+    setStore('tasks', 't1', 'closingStatus', 'error');
+    await building;
+    expect(runCommands()).toEqual(['npm run check', 'npm test']);
+  });
+
   it('reports a failed scan without replacing the previous package', async () => {
     answer(scan());
     await runCheckSuite('t1');
