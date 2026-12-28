@@ -61,6 +61,17 @@ export function getCheckCardRun(taskId: string, cardId: string): CheckCardRun {
   return runs[runKey(taskId, cardId)] ?? {};
 }
 
+/** For a task that is gone. A run still going is superseded, so its result lands nowhere. */
+export function forgetCheckCardRuns(taskId: string): void {
+  const prefix = runKey(taskId, '');
+  for (const key of generations.keys()) {
+    if (!key.startsWith(prefix)) continue;
+    generations.delete(key);
+    ranCommand.delete(key);
+    setRuns(produce((all) => void delete all[key]));
+  }
+}
+
 /** The project check a card runs on this task, if its project has it. */
 export function cardCheck(taskId: string, cardId: string) {
   const card = store.cardDefinitions.find((entry) => entry.id === cardId);

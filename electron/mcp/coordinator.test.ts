@@ -1693,7 +1693,11 @@ describe('Coordinator land_self', () => {
     expect(mockKillAgent).toHaveBeenCalledWith('secondary');
     expect(mockKillAgent).not.toHaveBeenCalledWith('unrelated');
     expect(vi.mocked(mockDeleteTask)).toHaveBeenCalledWith(
-      expect.objectContaining({ agentIds: expect.arrayContaining(['secondary']) }),
+      // The task's plan watcher is stopped by its ID; without one it would run until the app quits.
+      expect.objectContaining({
+        taskId: 'task-1',
+        agentIds: expect.arrayContaining(['secondary']),
+      }),
     );
     expect(coordinator.getTask('task-1')).toBeUndefined();
     // The renderer marks the Super Productivity task done with a merge note.

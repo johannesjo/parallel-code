@@ -94,6 +94,7 @@ async function killAgentsAndDeleteWorktree(
     }
   }
   const { kept, removalWarning, teardownWarning } = await deleteTask({
+    taskId: task.id,
     agentIds,
     branchName: task.branchName,
     deleteBranch: true,

@@ -35,6 +35,7 @@ import { cardTaskState } from './app-facts';
 import { applyAgentHookEvent } from './agentHookStatus';
 import { saveCard } from './cards';
 import { setStore, store } from './core';
+import { forgetTask } from './tasks';
 import type { Task } from './types';
 
 const CARD = checkCard({ id: 'verify', name: 'Check' });
@@ -187,6 +188,22 @@ describe('runCheckCard', () => {
     finish(result({}));
     await run;
     expect(store.tasks.t1.cards?.[CARD.id]?.values.result).toBeUndefined();
+  });
+
+  it('forgets the runs of a task that closes, and the result of one still going', async () => {
+    let finish: (value: CardCheckResult) => void = () => undefined;
+    mockInvoke
+      .mockResolvedValue(undefined)
+      .mockResolvedValueOnce(result({}))
+      .mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await runCheckCard('t1', CARD.id);
+    const run = runCheckCard('t1', CARD.id);
+    await vi.waitFor(() => expect(mockInvoke).toHaveBeenCalledTimes(2));
+    forgetTask('t1', []);
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({});
+    finish(result({}));
+    await run;
+    expect(getCheckCardRun('t1', CARD.id)).toEqual({});
   });
 
   it('drops the result of a run a newer one replaced', async () => {

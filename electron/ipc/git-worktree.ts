@@ -22,6 +22,7 @@ import {
 } from './worktree-cleanup.js';
 import { plainFs } from './plain-fs.js';
 import { removeFolder } from './remove-folder.js';
+import { forgetWorktreeFeeds } from './reasoning.js';
 import {
   ensureNodeModulesEntryLinks,
   isManagedNodeModules,
@@ -822,6 +823,7 @@ export async function removeWorktree(
   if (!fs.existsSync(repoRoot)) return;
 
   if (fs.existsSync(worktreePath)) {
+    forgetWorktreeFeeds(worktreePath);
     await forceRemoveWorktreeDir(repoRoot, worktreePath);
   }
   forgetSandboxedWorktree(worktreePath);

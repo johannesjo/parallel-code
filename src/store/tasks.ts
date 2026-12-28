@@ -72,6 +72,7 @@ import {
   isAgentIdle,
   rescheduleTaskStatusPolling,
 } from './taskStatus';
+import { forgetCheckCardRuns } from './card-checks';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
@@ -833,25 +834,16 @@ const REMOVE_ANIMATION_MS = 160;
 const removeDelayMs = () => (prefersMotion() ? REMOVE_ANIMATION_MS : 0);
 const RESTORED_AGENT_SPAWN_STAGGER_MS = 1_000;
 
-function removeTaskFromStore(taskId: string, agentIds: string[]): void {
-  // Stop the plan file watcher (fs.FSWatcher + poll interval) on the backend.
-  // Closes from the desktop and the phone, merges with cleanup and project
-  // removal all end here. The coordinator's closes, merges and lands of a
-  // sub-task do not: the MCP_TaskClosed handler removes those, and must repeat
-  // anything added here that every leaving task needs. Idempotent if already stopped.
+/**
+ * Stops and forgets what runs or is recorded outside the store for a task that is leaving,
+ * shells included. Every removal calls this, so anything new that each leaving task needs
+ * goes here. The agents need it explicitly: once their store entries are gone,
+ * `markAgentExited` can't find them and skips the cleanup, leaking module-level Map entries.
+ */
+function forgetTaskRuntime(taskId: string, agentIds: readonly string[]): void {
+  // The backend's plan file watcher (fs.FSWatcher + poll interval). Idempotent if already stopped.
   invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
-  // Same convergence point: a close/merge that armed a Super Productivity
-  // completion sends it only now that the task is really gone.
-  fireSpCompletion(taskId);
-  // Every task that leaves here gets a Library snapshot, read while it is still in the store.
-  fireLibrarySnapshot(taskId);
-
-  // Clean up agent activity tracking (timers, buffers, decoders) before
-  // the store entries are deleted — otherwise markAgentExited can't find
-  // the agent and skips cleanup, leaking module-level Map entries.
-  for (const agentId of agentIds) {
-    clearAgentActivity(agentId);
-  }
+  for (const agentId of agentIds) clearAgentActivity(agentId);
   forgetSetupShells(agentIds);
   forgetRunShells(agentIds);
 
@@ -861,6 +853,19 @@ function removeTaskFromStore(taskId: string, agentIds: string[]): void {
     activityReleaseTimers.delete(taskId);
   }
   forgetAgentPublication(taskId);
+  forgetCheckCardRuns(taskId);
+}
+
+// Closes from the desktop and the phone, merges with cleanup and project removal all
+// end here. The coordinator's closes, merges and lands of a sub-task go through the
+// MCP_TaskClosed handler instead.
+function removeTaskFromStore(taskId: string, agentIds: string[]): void {
+  // Same convergence point: a close/merge that armed a Super Productivity
+  // completion sends it only now that the task is really gone.
+  fireSpCompletion(taskId);
+  // Every task that leaves here gets a Library snapshot, read while it is still in the store.
+  fireLibrarySnapshot(taskId);
+  forgetTaskRuntime(taskId, agentIds);
 
   // Phase 1: mark as removing so UI can animate
   setStore('tasks', taskId, 'closingStatus', 'removing');
@@ -883,7 +888,7 @@ function removeTaskFromStore(taskId: string, agentIds: string[]): void {
  *  animation: for a task that was never listed, such as a document
  *  workspace's agent task. The caller has killed the agents already. */
 export function forgetTask(taskId: string, agentIds: readonly string[]): void {
-  for (const agentId of agentIds) clearAgentActivity(agentId);
+  forgetTaskRuntime(taskId, agentIds);
   clearTaskGitStatusTracking(taskId);
   setStore(
     produce((s) => {
@@ -1922,11 +1927,8 @@ export function initMCPListeners(): () => void {
       fireLibrarySnapshot(taskId);
 
       const agentIds = [...task.agentIds];
-      for (const agentId of agentIds) {
-        clearAgentActivity(agentId);
-      }
-      forgetSetupShells(task.shellAgentIds);
-      forgetRunShells(task.shellAgentIds);
+      forgetTaskRuntime(taskId, [...agentIds, ...task.shellAgentIds]);
+      clearTaskGitStatusTracking(taskId);
 
       setStore(
         produce((s) => {

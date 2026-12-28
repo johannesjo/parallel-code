@@ -234,7 +234,14 @@ import { isTaskDone } from './task-done';
 import type { Task } from './types';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
-import { isAgentIdle, markAgentSpawned, rescheduleTaskStatusPolling } from './taskStatus';
+import {
+  clearAgentActivity,
+  clearTaskGitStatusTracking,
+  isAgentIdle,
+  markAgentSpawned,
+  rescheduleTaskStatusPolling,
+} from './taskStatus';
+import { agentPublication, recordAgentPublication } from './reasoning-activity';
 import { saveState } from './persistence';
 import { flagProjectChatDecision, projectChatDecision } from './project-chat-decision';
 import { MAX_PROMPT_HISTORY } from '../lib/prompt-history';
@@ -350,6 +357,12 @@ describe('task removal beside the board', () => {
   it('closes the side panel when the task it shows goes', () => {
     forgetTask('shown', []);
     expect(state().boardPeek).toBe(false);
+  });
+
+  it('stops the plan watcher and activity tracking of a hidden task', () => {
+    forgetTask('other', ['agent-1']);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.StopPlanWatcher, { taskId: 'other' });
+    expect(clearAgentActivity).toHaveBeenCalledWith('agent-1');
   });
 
   it('keeps the side panel when another task goes', () => {
@@ -737,6 +750,20 @@ describe('MCP_TaskCreated IPC handler', () => {
     closedHandler({ taskId: 'sub-task-1' });
     expect(setupShellState(shellId)).toBeUndefined();
     expect(consumePendingSetupScript(shellId)).toBeUndefined();
+  });
+
+  it('leaves nothing of the sub-task running or recorded when the coordinator closes it', () => {
+    Object.assign(expectDefined(core.harness, 'mock store harness').store, { taskGitStatus: {} });
+    taskCreatedHandler(baseEvent);
+    mockTasks['sub-task-1'].shellAgentIds = ['shell-1'];
+    recordAgentPublication({ taskId: 'sub-task-1', agentId: 'agent-sub-1', generation: 1 });
+    const closedHandler = expectDefined(ipcHandlers.get(IPC.MCP_TaskClosed), 'closed handler');
+    closedHandler({ taskId: 'sub-task-1' });
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.StopPlanWatcher, { taskId: 'sub-task-1' });
+    expect(clearAgentActivity).toHaveBeenCalledWith('agent-sub-1');
+    expect(clearAgentActivity).toHaveBeenCalledWith('shell-1');
+    expect(clearTaskGitStatusTracking).toHaveBeenCalledWith('sub-task-1');
+    expect(agentPublication('sub-task-1')).toBeUndefined();
   });
 
   it('regression: sub-tasks must not be created without controlledBy defined', () => {

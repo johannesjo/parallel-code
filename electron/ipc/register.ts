@@ -770,7 +770,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
     return shown;
   };
   const mcp = createMcpRuntime({
-    notify,
+    notify: (channel, payload) => {
+      notify(channel, payload);
+      // IPC.DeleteTask stops a task's consults, but the coordinator deletes sub-tasks without it.
+      if (channel === IPC.MCP_TaskClosed)
+        consults.closeTask((payload as { taskId: string }).taskId);
+    },
     defaultPort: defaultRemotePort,
     serverOptions: () => remoteServerOptions(),
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),

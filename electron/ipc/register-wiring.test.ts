@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IPC } from './channels.js';
 import { keepsCommitTimes, setKeepCommitTimes } from './commit-times.js';
+import type { Notify } from './notify.js';
 import { registerAllHandlers } from './register.js';
+import { ConsultService } from '../mcp/consult.js';
 
 /**
  * Guards the wiring of `registerAllHandlers` while it is split into modules:
@@ -17,13 +19,15 @@ import { registerAllHandlers } from './register.js';
 
 type Handler = (event: unknown, args: Record<string, unknown>) => unknown;
 
-const { handlers, duplicates, onPtyEvent, showOpenDialog, loadAppState } = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
-  duplicates: [] as string[],
-  onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
-  showOpenDialog: vi.fn(),
-  loadAppState: vi.fn((): string | null => null),
-}));
+const { handlers, duplicates, coordinatorNotify, onPtyEvent, showOpenDialog, loadAppState } =
+  vi.hoisted(() => ({
+    handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
+    duplicates: [] as string[],
+    coordinatorNotify: vi.fn<(notify: Notify) => void>(),
+    onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
+    showOpenDialog: vi.fn(),
+    loadAppState: vi.fn((): string | null => null),
+  }));
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -55,7 +59,7 @@ vi.mock('./persistence.js', async (original) => ({
 vi.mock('../mcp/coordinator.js', () => ({
   Coordinator: class {
     setOrchestrationEnabled(): void {}
-    setNotify(): void {}
+    setNotify = coordinatorNotify;
     setSessionMcpProvider(): void {}
   },
 }));
@@ -159,11 +163,12 @@ const COORDINATOR_CHANNELS: readonly string[] = [
   IPC.MCP_TaskLandingReviewCleared,
 ];
 
-function register(): ReturnType<typeof vi.fn> {
+function register() {
   const on = vi.fn();
-  const win = { on, isDestroyed: () => false, webContents: { send: vi.fn() } };
+  const send = vi.fn();
+  const win = { on, isDestroyed: () => false, webContents: { send } };
   registerAllHandlers(win as unknown as BrowserWindow);
-  return on;
+  return { on, send };
 }
 
 /** Loads the coordinator through StartMCPServer; the stub makes the rest of it fail. */
@@ -205,8 +210,20 @@ describe('registerAllHandlers wiring', () => {
     ).toEqual([]);
   });
 
+  it('stops the consults of a sub-task that the coordinator closed', async () => {
+    const closeTask = vi.spyOn(ConsultService.prototype, 'closeTask');
+    const { send } = register();
+    await startCoordinator();
+    const notify = coordinatorNotify.mock.lastCall?.[0];
+    notify?.(IPC.MCP_TaskStateSync, { taskId: 'child' });
+    expect(closeTask).not.toHaveBeenCalled();
+    notify?.(IPC.MCP_TaskClosed, { taskId: 'child' });
+    expect(closeTask).toHaveBeenCalledExactlyOnceWith('child');
+    expect(send).toHaveBeenCalledWith(IPC.MCP_TaskClosed, { taskId: 'child' });
+  });
+
   it('attaches window listeners and the PTY exit listener once', () => {
-    const on = register();
+    const { on } = register();
 
     expect(sorted(on.mock.calls.map(([event]) => String(event)))).toEqual(
       sorted([

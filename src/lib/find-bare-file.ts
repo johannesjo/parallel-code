@@ -6,7 +6,7 @@ import { errMessage, warn as logWarn } from './log';
 // shortcut: a newly changed file links only once this expires — drop the entry
 // on the task's diff refresh if the lag shows.
 const CHANGED_FILES_TTL_MS = 5_000;
-const changedFilesCache = new Map<string, { at: number; files: Promise<ChangedFile[]> }>();
+const changedFilesCache = new Map<string, Promise<ChangedFile[]>>();
 
 /** The task's changed files; hovering asks often and each listing runs git diff. */
 function changedFiles(
@@ -15,11 +15,17 @@ function changedFiles(
 ): Promise<ChangedFile[]> {
   const key = `${worktreePath}\n${baseBranch ?? ''}`;
   const cached = changedFilesCache.get(key);
-  if (cached && Date.now() - cached.at < CHANGED_FILES_TTL_MS) return cached.files;
+  if (cached) return cached;
   const files = invoke<ChangedFile[]>(IPC.GetChangedFiles, { worktreePath, baseBranch });
-  changedFilesCache.set(key, { at: Date.now(), files });
+  changedFilesCache.set(key, files);
+  // A failed listing may have been replaced by a retry already, which stays.
+  const forget = () => {
+    if (changedFilesCache.get(key) === files) changedFilesCache.delete(key);
+  };
+  // On a timer, not when next asked: nobody asks again about a worktree that is gone.
+  setTimeout(forget, CHANGED_FILES_TTL_MS);
   // The caller sees the failure; dropping the entry lets the next hover retry.
-  files.catch(() => changedFilesCache.delete(key));
+  files.catch(forget);
   return files;
 }
 

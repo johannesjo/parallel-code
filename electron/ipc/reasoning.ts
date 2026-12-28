@@ -226,6 +226,11 @@ function forgetParsedFeeds(directory: string): void {
   for (const file of parsedFeeds.keys()) if (file.startsWith(prefix)) parsedFeeds.delete(file);
 }
 
+/** For a worktree about to be deleted; its folder must still exist. */
+export function forgetWorktreeFeeds(worktreePath: string): void {
+  forgetParsedFeeds(fs.realpathSync(worktreePath));
+}
+
 function rememberParsedFeed(file: string, raw: string, history: History): void {
   parsedFeeds.delete(file);
   parsedFeeds.set(file, { raw, history });

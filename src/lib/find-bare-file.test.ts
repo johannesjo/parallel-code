@@ -70,3 +70,18 @@ it('leaves the name plain when the lookup fails, and retries it next time', asyn
     '/wt4/docs/notes.md',
   );
 });
+
+it('keeps the listing of a retry for its full time after the failed one', async () => {
+  vi.useFakeTimers();
+  const task = { worktreePath: '/wt5' };
+  const listing = invoke.getMockImplementation();
+  invoke.mockImplementationOnce(listing ?? vi.fn());
+  invoke.mockRejectedValueOnce(new Error('git failed'));
+  await findBareFile('a.md', task);
+  vi.advanceTimersByTime(4_000);
+  await findBareFile('a.md', task);
+  vi.advanceTimersByTime(2_000);
+  await findBareFile('a.md', task);
+  const listings = invoke.mock.calls.filter(([cmd]) => cmd === IPC.GetChangedFiles);
+  expect(listings).toHaveLength(2);
+});

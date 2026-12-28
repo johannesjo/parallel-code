@@ -13,6 +13,7 @@ import { parseReasoningFeed } from '../shared/reasoning-feed.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { reasoningFeedPath, REASONING_MAX_BYTES } from '../shared/reasoning.js';
 import { MAX_COORDINATOR_CONCURRENT_TASKS } from '../shared/coordinator-limits.js';
+import { removeWorktree } from './git-worktree.js';
 
 const { appendGitInfoExcludeBlock, replayed } = vi.hoisted(() => ({
   appendGitInfoExcludeBlock: vi.fn(() => 'appended' as const),
@@ -460,4 +461,26 @@ it('does not delete through a linked parent directory', () => {
   fs.symlinkSync(victim, path.join(dir, '.parallel-code'));
   expect(() => removeReasoningFeeds(dir, 'task')).toThrow(/symbolic links/);
   expect(fs.existsSync(path.join(victim, 'reasoning', 'task', 'agent.jsonl'))).toBe(true);
+});
+
+it('holds no history of a report whose worktree was removed', async () => {
+  const repo = root();
+  const worktree = path.join(root(), 'worktree');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' });
+  git('init', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init');
+  git('worktree', 'add', '-b', 'task/one', worktree);
+  const file = path.join(worktree, reasoningFeedPath('task', 'agent'));
+  const { revision } = appendReasoningUpdate(worktree, 'task', 'agent', initial);
+  const report = fs.readFileSync(file, 'utf8');
+
+  await removeWorktree(repo, 'task/one', true, worktree);
+
+  // The same report again: a remembered history would be reused, not read from the file.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, report);
+  replayed.length = 0;
+  const update = { runId: 'run', expectedRevision: revision, operations: [] };
+  appendReasoningUpdate(worktree, 'task', 'agent', update);
+  expect(replayed).toEqual([1]);
 });
