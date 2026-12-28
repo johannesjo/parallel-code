@@ -106,7 +106,11 @@ export function registerTaskHandlers({ mcp, consults, taskNames }: TaskHandlerDe
     if (authority?.delegationParent || authority?.coordinatorMode) {
       // It started children during the merge; only a close detaches them.
       if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
-      return delegation.closeParent(authority.taskId, args.deleteBranch);
+      return delegation.closeParent(authority.taskId, {
+        projectRoot: args.projectRoot,
+        worktreePath: optionalWorktreePath(args) ?? authority.worktreePath,
+        deleteBranch: args.deleteBranch,
+      });
     }
     // A parent has returned above: closeParent stops its runs, unless closing is refused.
     if (args.taskId) cancelTaskRuns(verificationRunner, args.taskId);

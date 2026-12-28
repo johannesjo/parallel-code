@@ -973,6 +973,10 @@ it('routes deletion of a parent with a pending first child through guarded close
       deleteBranch: true,
     }),
   ).rejects.toThrow('still settling');
-  expect(close).toHaveBeenCalledWith('parent', true);
+  expect(close).toHaveBeenCalledWith('parent', {
+    projectRoot: '/repo',
+    worktreePath: '/repo/.worktrees/parent',
+    deleteBranch: true,
+  });
   expect(remove).not.toHaveBeenCalled();
 });

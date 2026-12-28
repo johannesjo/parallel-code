@@ -61,7 +61,10 @@ import { verificationRunner } from '../ipc/verify.js';
 import { cancelTaskRuns } from '../ipc/card-check.js';
 import { errMessage, warn as logWarn } from '../log.js';
 import { projectTeardownOptions } from '../ipc/project-worktree.js';
+import { requireRemovable } from '../ipc/worktree-owner.js';
+import { assertBoolean, validatePath } from '../ipc/validate.js';
 import type {
+  CloseParentResult,
   DelegateAssignment,
   DelegationAttempt,
   DelegationChanged,
@@ -81,8 +84,15 @@ import type {
   TaskAuthorityInput,
   TaskProposalRequest,
   TaskProposalResult,
+  WorktreeRemoval,
 } from '../shared/delegation-types.js';
-import { exec } from '../ipc/git-exec.js';
+import {
+  git,
+  listsWorktree,
+  PROJECT_GIT_TTL,
+  readProjectGit,
+  type ProjectGit,
+} from './project-git.js';
 import { cachedLookup, type CacheEntry } from '../ipc/git-diff-base.js';
 import { forgetSandboxedWorktree } from '../ipc/sandboxed-worktrees.js';
 
@@ -169,11 +179,6 @@ function proposedTask(result: TaskProposalResult, elsewhere: boolean): ProposedT
   return { ...result, relation: 'independent', message: messages[result.status] + replaced };
 }
 
-/** A failed or timed-out teardown script still removes the worktree; the warning says so. */
-interface CloseParentResult {
-  detachedChildIds: string[];
-  teardownWarning?: string;
-}
 type Authority = TaskAuthorityInput & { closing?: boolean; closed?: boolean };
 
 /** Why a task cannot be handed to `to`, or null: only a top-level task, to its own project's Project chat. */
@@ -210,21 +215,6 @@ function isPeerTarget(session: SessionCaller): boolean {
   if (chatForSession(session.agentId)) return true;
   const meta = getAgentMeta(session.agentId);
   return !!meta && !meta.isShell;
-}
-
-/**
- * Whether `git worktree list --porcelain -z` output names `realPath`. Git prints
- * each path as recorded, which need not be canonical (forward slashes on
- * Windows, a symlinked parent), so listed paths are compared by real path.
- */
-async function listsWorktree(listing: string, realPath: string): Promise<boolean> {
-  const listed = listing
-    .split('\0')
-    .filter((line) => line.startsWith('worktree '))
-    .map((line) => line.slice('worktree '.length));
-  if (listed.includes(realPath)) return true;
-  const real = await Promise.all(listed.map((path) => realpath(path).catch(() => null)));
-  return real.includes(realPath);
 }
 
 export class DelegationError extends Error {
@@ -265,22 +255,13 @@ function timeout(value: unknown): number {
     throw new DelegationError('Invalid timeout');
   return Math.min(60_000, value);
 }
-async function git(cwd: string, ...args: string[]): Promise<string> {
-  return (await exec('git', args, { cwd, maxBuffer: 4 * 1024 * 1024 })).stdout.trim();
-}
-
-const PROJECT_GIT_TTL = 30_000;
-interface ProjectGit {
-  commonDir: string;
-  /** `git worktree list --porcelain -z` output. */
-  worktrees: string;
-}
-async function readProjectGit(projectRoot: string): Promise<ProjectGit> {
-  const [common, worktrees] = await Promise.all([
-    git(projectRoot, 'rev-parse', '--git-common-dir'),
-    git(projectRoot, 'worktree', 'list', '--porcelain', '-z'),
-  ]);
-  return { commonDir: await realpath(resolve(projectRoot, common)), worktrees };
+function checkedRemoval(removal: WorktreeRemoval | null): WorktreeRemoval | null {
+  if (removal === null) return null;
+  const { projectRoot, worktreePath, deleteBranch } = removal;
+  validatePath(projectRoot, 'projectRoot');
+  validatePath(worktreePath, 'worktreePath');
+  assertBoolean(deleteBranch, 'deleteBranch');
+  return { projectRoot, worktreePath, deleteBranch };
 }
 
 /** Identity comes only from acknowledged desktop lifecycle operations, never display broadcasts. */
@@ -327,7 +308,7 @@ export class DelegationService {
   private readonly delivering = new Set<string>();
   private readonly readyMessages = new Map<string, number>();
   private chatDeliveryTimer: ReturnType<typeof setInterval> | undefined;
-  private readonly closes = new Map<string, Promise<{ detachedChildIds: string[] }>>();
+  private readonly closes = new Map<string, Promise<CloseParentResult | null>>();
   private readonly crossProject: ReturnType<typeof createCrossProjectReads>;
   private readonly crossProjectCreates: ReturnType<typeof createCrossProjectCreates>;
   /**
@@ -2047,7 +2028,7 @@ export class DelegationService {
         return this.receipt(message);
       }
       case 'closeParent':
-        return this.closeParent(id(request.taskId), request.deleteBranch ?? true);
+        return this.closeParent(id(request.taskId), checkedRemoval(request.removal));
       case 'detachChild':
         return this.detachChild(id(request.taskId));
       case 'assertIndependentLaunch': {
@@ -2068,16 +2049,29 @@ export class DelegationService {
     }
   }
 
-  closeParent(taskId: string, deleteBranch: boolean): Promise<CloseParentResult> {
+  /**
+   * Closes a task with sub-tasks, which stay as tasks of their own. Without a `removal` its
+   * worktree and branch stay too. Resolves to null for a task that is not registered, as one
+   * whose worktree is not in its project is refused at start.
+   */
+  closeParent(taskId: string, removal: WorktreeRemoval | null): Promise<CloseParentResult | null> {
     const existing = this.closes.get(taskId);
     if (existing) return existing;
-    const promise = this.closeParentOnce(taskId, deleteBranch).finally(() =>
-      this.closes.delete(taskId),
-    );
+    const promise = this.closeParentOnce(taskId, removal).finally(() => this.closes.delete(taskId));
     this.closes.set(taskId, promise);
     return promise;
   }
-  private async closeParentOnce(taskId: string, deleteBranch: boolean): Promise<CloseParentResult> {
+  private async closeParentOnce(
+    taskId: string,
+    asked: WorktreeRemoval | null,
+  ): Promise<CloseParentResult | null> {
+    const registered = this.tasks.get(taskId);
+    if (!registered) return null;
+    const removal =
+      registered.externalWorktree || registered.gitIsolation !== 'worktree' ? null : asked;
+    // Before the children are detached, as nothing attaches them again.
+    if (removal)
+      await requireRemovable(removal.projectRoot, removal.worktreePath, removal.deleteBranch);
     const task = this.requireTask(taskId);
     if (
       [...this.attempts.values()].some(
@@ -2109,18 +2103,15 @@ export class DelegationService {
         (agentId) => getAgentMeta(agentId)?.taskId === taskId,
       );
       for (const agentId of agentIds) killAgent(agentId);
-      const deleted =
-        !task.externalWorktree && task.gitIsolation === 'worktree'
-          ? await deleteTask({
-              taskId,
-              agentIds: [],
-              branchName: task.branchName,
-              deleteBranch,
-              projectRoot: task.projectRoot,
-              worktreePath: task.worktreePath,
-              ...projectTeardownOptions(task.projectId),
-            })
-          : undefined;
+      const deleted = removal
+        ? await deleteTask({
+            taskId,
+            agentIds: [],
+            branchName: task.branchName,
+            ...removal,
+            ...projectTeardownOptions(task.projectId),
+          })
+        : undefined;
       coordinator.deregisterCoordinator(taskId);
       task.closed = true;
       this.forgetLaunches(taskId);

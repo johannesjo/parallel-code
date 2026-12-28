@@ -15,7 +15,6 @@ import {
 } from 'solid-js';
 import {
   store,
-  retryCloseTask,
   activateTaskFromPointer,
   setActiveTask,
   uncollapseTask,
@@ -1318,11 +1317,7 @@ function TaskPanelBody(props: TaskPanelProps) {
         activateTaskFromPointer(props.task.id);
       }}
     >
-      <TaskClosingOverlay
-        closingStatus={props.task.closingStatus}
-        closingError={props.task.closingError}
-        onRetry={() => retryCloseTask(props.task.id)}
-      />
+      <TaskClosingOverlay task={props.task} />
       {/* The title sits above the collaboration banners so they never push it
           to a different height across tasks. */}
       <div
