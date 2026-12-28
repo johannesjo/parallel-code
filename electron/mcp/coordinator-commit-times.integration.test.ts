@@ -117,7 +117,7 @@ function fixture(verifyCommand = 'git --version', baseBranch = 'main') {
     cleanupTask: cleanup,
     notifyRenderer: () => undefined,
   };
-  return { root, child, cleanup, landing: new CoordinatorLanding(host) };
+  return { root, child, task, cleanup, landing: new CoordinatorLanding(host) };
 }
 
 /** `subject|author date|committer date` of each commit in `range`, oldest first. */
@@ -230,6 +230,34 @@ it.each(['land_self', 'merge_task'])('%s leaves what the user merges to them', a
   expect(git(root, 'log', '--format=%s', 'main')).toBe('By the user\nbase.txt');
   expect(cleanup).not.toHaveBeenCalled();
 });
+
+it.each(['land_self', 'merge_task'])(
+  '%s changes nothing when the project is another repository than the worktree',
+  async (tool) => {
+    const { root, child, task, landing } = fixture();
+    await injectSubTaskPreamble({ worktreePath: child, agentCommand: 'codex', queue: new Map() });
+    commit(child, 'one.txt', FIRST);
+    if (tool === 'merge_task') writeFileSync(join(child, 'open.txt'), 'not committed\n');
+    // As after the project was linked to another clone, which has a branch of that name.
+    task.projectRoot = join(tempDir(), 'clone');
+    git(root, 'clone', '-q', '--branch', 'child', root, task.projectRoot);
+    git(task.projectRoot, 'checkout', '-q', '-b', 'main', 'origin/main');
+    const state = () =>
+      [root, child, task.projectRoot].map((cwd) => [
+        git(cwd, 'for-each-ref'),
+        git(cwd, 'status', '--porcelain'),
+      ]);
+    const before = state();
+
+    await expect(
+      tool === 'land_self'
+        ? landing.landSelfUnchecked('child-1', PASSED, EPOCH)
+        : landing.mergeTaskUnchecked('child-1', undefined, EPOCH),
+    ).rejects.toThrow('belongs to another repository');
+
+    expect(state()).toEqual(before);
+  },
+);
 
 it('lands what a sub-task did after the user merged it', async () => {
   const merged = fixture();

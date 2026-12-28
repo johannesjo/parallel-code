@@ -251,9 +251,10 @@ export interface MergeTargetChanges {
   /**
    * Why a merge never stashes these changes, whichever files they are in: a Docker
    * agent can write the checkout, a merge, rebase, cherry-pick or revert is under way
-   * (possibly with no uncommitted files), or files have unresolved conflicts.
+   * (possibly with no uncommitted files), or files have unresolved conflicts. Or why there is
+   * no merge at all: the task's worktree belongs to another repository, which `path` then is.
    */
-  blocked?: 'docker' | 'operation' | 'conflicts';
+  blocked?: 'docker' | 'operation' | 'conflicts' | 'repository';
 }
 
 export type RemoteBranchState = 'unpushed' | 'differs' | 'pushed';

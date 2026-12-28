@@ -60,6 +60,7 @@ const mocks = vi.hoisted(() => {
   const mockGetDiffBaseSha = vi.fn();
   const mockGitMergeTask = vi.fn();
   const mockRebaseTask = vi.fn();
+  const mockRequireTaskBranch = vi.fn();
   const mockCreateBackendTask = vi.fn();
   const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
   const mockDeleteBackendTask = vi.fn(async (_opts: unknown): Promise<DeleteTaskResult> => ({}));
@@ -105,6 +106,7 @@ const mocks = vi.hoisted(() => {
     mockGetDiffBaseSha,
     mockGitMergeTask,
     mockRebaseTask,
+    mockRequireTaskBranch,
     mockCreateBackendTask,
     mockDeleteBackendTask,
     mockMemoryForFirstPrompt,
@@ -242,8 +244,9 @@ vi.mock('../ipc/git.js', () => ({
   rebaseTask: mocks.mockRebaseTask,
 }));
 
-// It reads the worktree's folder, which these tests do not have.
+// Both read the worktree's folder, which these tests do not have.
 vi.mock('../ipc/nested-work.js', () => ({ findNestedWork: async () => [] }));
+vi.mock('../ipc/worktree-owner.js', () => ({ requireTaskBranch: mocks.mockRequireTaskBranch }));
 
 // Stands in for "local main is behind origin/main" without real git.
 export const FRESH_UPSTREAM_SHA = 'f'.repeat(40);
@@ -335,6 +338,7 @@ export const {
   mockGetDiffBaseSha,
   mockGitMergeTask,
   mockRebaseTask,
+  mockRequireTaskBranch,
   mockCreateBackendTask,
   mockDeleteBackendTask,
   mockMemoryForFirstPrompt,
@@ -427,6 +431,7 @@ export function resetCoordinatorMocks(): void {
   mockGetDiffBaseSha.mockResolvedValue('abc123sha');
   mockGitMergeTask.mockReset();
   mockRebaseTask.mockReset();
+  mockRequireTaskBranch.mockReset();
   mockRebaseTask.mockResolvedValue(undefined);
   mockGitMergeTask.mockResolvedValue({ main_branch: 'main', lines_added: 10, lines_removed: 5 });
 

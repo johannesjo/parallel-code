@@ -1,12 +1,27 @@
-// Integration tests against real git: closing a task whose worktree belongs to another
-// repository than the one its project is linked to now.
+// Integration tests against real git: closing, merging, updating and reading a task whose
+// worktree belongs to another repository than the one its project is linked to now.
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { removeWorktree } from './git.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { IPC } from './channels.js';
+import {
+  checkMergeStatus,
+  mergeBaseIntoTask,
+  mergeTask,
+  rebaseTask,
+  removeWorktree,
+} from './git.js';
+import { registerGitHandlers } from './register-git.js';
 import { deleteTask } from './tasks.js';
+import { relocateWorktrees } from './worktree-relink.js';
+
+type Handler = (event: unknown, args: Record<string, unknown>) => unknown;
+const handlers = vi.hoisted(() => new Map<string, Handler>());
+vi.mock('electron', () => ({
+  ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler) },
+}));
 
 let base: string;
 let dir: string;
@@ -245,4 +260,282 @@ it('deletes a folder that is in no repository', async () => {
   await removeWorktree(root, 'task/one', true, folder);
 
   expect(fs.existsSync(folder)).toBe(false);
+});
+
+/** Commits a file named after its text, and returns the commit. */
+function commit(cwd: string, name: string): string {
+  fs.writeFileSync(path.join(cwd, name), `${name}\n`);
+  git(cwd, 'add', name);
+  git(cwd, 'commit', '-q', '-m', `add ${name}`);
+  return git(cwd, 'rev-parse', 'HEAD');
+}
+
+/** As `relinked`, with a commit on the task's branch of each repository. */
+function relinkedWithWork() {
+  const both = relinked();
+  commit(both.worktree, 'work-of-a');
+  git(both.b, 'checkout', '-q', 'task/one');
+  commit(both.b, 'work-of-b');
+  git(both.b, 'checkout', '-q', 'main');
+  // An edit that a merge would have to set aside.
+  fs.writeFileSync(path.join(both.b, 'edit.txt'), 'mine\n');
+  return both;
+}
+
+/** All that a merge could change: the refs, where HEAD is, the files and the worktrees. */
+const stateOf = (root: string) =>
+  [
+    ['for-each-ref'],
+    ['symbolic-ref', 'HEAD'],
+    ['status', '--porcelain', '--untracked-files=all'],
+    ['worktree', 'list', '--porcelain'],
+    ['stash', 'list'],
+  ].map((args) => git(root, ...args));
+
+describe('merging a task', () => {
+  const merge = (root: string, worktree: string, squash = false, cleanup = false) =>
+    mergeTask(root, 'task/one', squash, null, cleanup, 'main', worktree, undefined, true);
+
+  it.each([
+    ['a merge', false, false],
+    ['a squash merge', true, false],
+    ['a merge that cleans up', false, true],
+  ])('refuses %s into another repository and changes neither', async (_what, squash, cleanup) => {
+    const { a, b, worktree, notes } = relinkedWithWork();
+    const before = [stateOf(a), stateOf(b), stateOf(worktree)];
+
+    await expect(merge(b, worktree, squash, cleanup)).rejects.toThrow(
+      'belongs to another repository',
+    );
+
+    expect([stateOf(a), stateOf(b), stateOf(worktree)]).toEqual(before);
+    expect(fs.existsSync(path.join(b, 'work-of-b'))).toBe(false);
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+  });
+
+  it('refuses when the other repository has no such branch', async () => {
+    const a = makeRepo('a');
+    const b = makeRepo('b');
+    const { worktree } = addWorktree(a);
+    commit(worktree, 'work-of-a');
+
+    await expect(merge(b, worktree)).rejects.toThrow('belongs to another repository');
+  });
+
+  it('refuses when the worktree in the other repository is gone', async () => {
+    const { b, worktree } = relinkedWithWork();
+    const before = stateOf(b);
+    fs.rmSync(worktree, { recursive: true });
+
+    await expect(merge(b, worktree)).rejects.toThrow('belongs to another repository');
+    expect(stateOf(b)).toEqual(before);
+  });
+
+  it('says which repositories, and what to do', async () => {
+    const { a, b, worktree } = relinkedWithWork();
+    await expect(merge(b, worktree)).rejects.toThrow(
+      `The task's worktree belongs to another repository (${a}) than its project (${b}), ` +
+        "so nothing was merged. To merge the task, change the project's folder back in the " +
+        'project settings first.',
+    );
+  });
+
+  it('refuses when nothing is left of the other repository', async () => {
+    const { a, b, worktree } = relinkedWithWork();
+    const before = stateOf(b);
+    fs.renameSync(a, path.join(dir, 'moved'));
+
+    await expect(merge(b, worktree)).rejects.toThrow(
+      `No repository was found for the task's worktree (${worktree}), and its project (${b}) ` +
+        'does not list it as its own, so nothing was merged. To merge the task, change the ' +
+        "project's folder back in the project settings first.",
+    );
+    expect(stateOf(b)).toEqual(before);
+  });
+
+  it.each([
+    ['on another branch', ['-b', 'other'], "the worktree is on 'other'"],
+    ['on no branch', ['--detach'], 'has a detached HEAD'],
+  ])('refuses while its own worktree is %s', async (_where, checkout, reason) => {
+    const root = makeRepo('a');
+    const { worktree } = addWorktree(root);
+    git(worktree, 'checkout', '-q', ...checkout);
+    const before = stateOf(root);
+
+    await expect(merge(root, worktree)).rejects.toThrow(reason);
+    expect(stateOf(root)).toEqual(before);
+  });
+
+  it.each<[string, () => { root: string; worktree: string }]>([
+    [
+      'where the app puts it',
+      () => {
+        const root = makeRepo('a');
+        return { root, worktree: addWorktree(root).worktree };
+      },
+    ],
+    [
+      'imported from outside the project',
+      () => {
+        const root = makeRepo('a');
+        const worktree = path.join(dir, 'elsewhere');
+        git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+        return { root, worktree };
+      },
+    ],
+    [
+      'reached through a link to the project',
+      () => {
+        const root = makeRepo('a');
+        addWorktree(root);
+        const alias = path.join(dir, 'alias');
+        fs.symlinkSync(root, alias);
+        return { root: alias, worktree: path.join(alias, '.worktrees/task/one') };
+      },
+    ],
+    [
+      'of a project that is itself a worktree',
+      () => {
+        const main = makeRepo('a');
+        const root = path.join(dir, 'project');
+        git(main, 'checkout', '-q', '-b', 'other');
+        git(main, 'worktree', 'add', '-q', root, 'main');
+        return { root, worktree: addWorktree(root).worktree };
+      },
+    ],
+  ])('merges a worktree %s', async (_where, arrange) => {
+    const { root, worktree } = arrange();
+    const head = commit(worktree, 'work-of-a');
+
+    await merge(root, worktree);
+
+    expect(git(root, 'rev-parse', 'main')).toBe(head);
+    expect(fs.existsSync(path.join(root, 'work-of-a'))).toBe(true);
+  });
+
+  it('merges a worktree that moved with its project, once it is linked again', async () => {
+    const old = makeRepo('a');
+    const { worktree } = addWorktree(old);
+    const head = commit(worktree, 'work-of-a');
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    const [found] = await relocateWorktrees(moved, [{ path: worktree, docker: false }]);
+    if (!found) throw new Error('the worktree was not found again');
+
+    await merge(moved, found);
+
+    expect(git(moved, 'rev-parse', 'main')).toBe(head);
+  });
+
+  it('says before the merge that the worktree is in another repository', async () => {
+    const { a, b, worktree } = relinkedWithWork();
+
+    const status = await checkMergeStatus(worktree, 'main', b);
+    expect(status.target_uncommitted).toEqual({
+      path: a,
+      files: [],
+      overlap: [],
+      blocked: 'repository',
+    });
+    expect((await checkMergeStatus(worktree, 'main', a)).target_uncommitted?.blocked).toBe(
+      undefined,
+    );
+  });
+
+  it.each([
+    ['the project', () => path.join(dir, 'a', '.worktrees', 'task', 'one')],
+    ['a folder outside the project', () => path.join(dir, 'elsewhere')],
+  ])('merges the branch of its own worktree that is gone from %s', async (_where, place) => {
+    const root = makeRepo('a');
+    const worktree = place();
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    const head = commit(worktree, 'work-of-a');
+    fs.rmSync(worktree, { recursive: true });
+
+    await merge(root, worktree);
+
+    expect(git(root, 'rev-parse', 'main')).toBe(head);
+  });
+
+  it('merges its own worktree that is gone from a folder in another repository', async () => {
+    const root = makeRepo('a');
+    const worktree = path.join(makeRepo('outer'), 'elsewhere');
+    git(root, 'worktree', 'add', '-q', '-b', 'task/one', worktree);
+    const head = commit(worktree, 'work-of-a');
+    fs.rmSync(worktree, { recursive: true });
+
+    await merge(root, worktree);
+
+    expect(git(root, 'rev-parse', 'main')).toBe(head);
+  });
+
+  it("refuses to land in a parent's worktree of another repository", async () => {
+    const { a, b, worktree } = relinkedWithWork();
+    const parent = path.join(dir, 'parent');
+    git(a, 'branch', 'task/parent');
+    git(b, 'worktree', 'add', '-q', '-b', 'task/parent', parent);
+    const before = [stateOf(a), stateOf(b), stateOf(parent)];
+
+    const landing = mergeTask(
+      a,
+      'task/one',
+      false,
+      null,
+      false,
+      'task/parent',
+      worktree,
+      parent,
+      true,
+    );
+    await expect(landing).rejects.toThrow(
+      `The merge would land in ${parent}, which belongs to another repository (${b}) than the ` +
+        `project (${a}), so nothing was merged.`,
+    );
+    expect([stateOf(a), stateOf(b), stateOf(parent)]).toEqual(before);
+    expect(fs.existsSync(path.join(parent, 'work-of-b'))).toBe(false);
+  });
+});
+
+it.each([
+  ['rebases', rebaseTask],
+  ['merges the base into', mergeBaseIntoTask],
+])(
+  '%s a task in the repository of its worktree, and leaves the project alone',
+  async (_, update) => {
+    const { a, b, worktree, notes } = relinkedWithWork();
+    const base = commit(a, 'base-of-a');
+    commit(b, 'base-of-b');
+    const before = stateOf(b);
+
+    await update(worktree, 'main');
+
+    expect(git(worktree, 'merge-base', 'HEAD', 'main')).toBe(base);
+    expect(fs.existsSync(path.join(worktree, 'base-of-a'))).toBe(true);
+    expect(fs.existsSync(path.join(worktree, 'base-of-b'))).toBe(false);
+    expect(fs.readFileSync(notes, 'utf8')).toBe('mine\n');
+    expect(stateOf(b)).toEqual(before);
+  },
+);
+
+describe("reading a task's changes from its branch, without its worktree", () => {
+  function read(channel: IPC, projectRoot: string, worktreePath: string) {
+    registerGitHandlers(vi.fn(), {} as Parameters<typeof registerGitHandlers>[1]);
+    const args = { projectRoot, worktreePath, branchName: 'task/one', baseBranch: 'main' };
+    return handlers.get(channel)?.(undefined, { ...args, filePath: 'work-of-a' });
+  }
+
+  it.each([
+    IPC.GetChangedFilesFromBranch,
+    IPC.GetAllFileDiffsFromBranch,
+    IPC.GetFileDiffFromBranch,
+  ])('never shows the branch of another repository (%s)', async (channel) => {
+    const { a, b, worktree } = relinkedWithWork();
+    fs.rmSync(worktree, { recursive: true });
+
+    await expect(read(channel, b, worktree)).rejects.toThrow('belongs to another repository');
+    expect(JSON.stringify(await read(channel, a, worktree))).toContain('work-of-a');
+
+    fs.renameSync(a, path.join(dir, 'moved'));
+    await expect(read(channel, b, worktree)).rejects.toThrow('does not list it as its own');
+  });
 });

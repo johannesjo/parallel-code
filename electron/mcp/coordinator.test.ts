@@ -45,6 +45,7 @@ import {
   mockGetDiffBaseSha,
   mockGitMergeTask,
   mockRebaseTask,
+  mockRequireTaskBranch,
   mockCreateBackendTask,
   mockMemoryForFirstPrompt,
   mockVerifyStart,
@@ -2349,20 +2350,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('rejects branch mismatch before merging', async () => {
-    mockExecFile.mockImplementation(
-      (
-        _cmd: string,
-        args: string[],
-        _opts: unknown,
-        cb: (err: Error | null, stdout: string, stderr: string) => void,
-      ) => {
-        if (args.join(' ') === 'rev-parse --abbrev-ref HEAD') {
-          cb(null, 'other-branch\n', '');
-          return;
-        }
-        cb(null, '', '');
-      },
-    );
+    mockRequireTaskBranch.mockRejectedValueOnce(new Error('Branch mismatch: on another one'));
 
     await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
       'Branch mismatch',

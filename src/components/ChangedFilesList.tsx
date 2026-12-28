@@ -343,10 +343,7 @@ async function resolveCoverageWorktree(
   return invoke<{
     path: string;
     headCommittedAt: string | null;
-  } | null>(IPC.GetBranchWorktreePath, {
-    projectRoot,
-    branchName,
-  }).catch(() => null);
+  } | null>(IPC.GetBranchWorktreePath, { projectRoot, branchName }).catch(() => null);
 }
 
 async function resolveBaseCoverageRoot(
@@ -910,6 +907,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
           usingBranchFallback = true;
           try {
             const result = await invoke<ChangedFile[]>(IPC.GetChangedFilesFromBranch, {
+              worktreePath: path,
               projectRoot,
               branchName,
               baseBranch,

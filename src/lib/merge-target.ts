@@ -21,6 +21,8 @@ export function describeTargetChanges(target: MergeTargetChanges): string {
 
 function describeUncommitted({ path, files, overlap, blocked }: MergeTargetChanges): string {
   const changes = `uncommitted changes in ${countLabel(files.length, 'file')}: ${fileList(files)}`;
+  if (blocked === 'repository')
+    return `The task's worktree belongs to another repository than its project: ${path}. To merge the task, change the project's folder back in the project settings first.`;
   if (blocked === 'operation')
     return `A merge, rebase, cherry-pick or revert is in progress in ${path}${files.length ? `, with ${changes}` : ''}. Finish or abort it first.`;
   if (blocked === 'conflicts')

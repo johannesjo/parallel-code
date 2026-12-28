@@ -538,6 +538,40 @@ describe('ChangedFilesList polling', () => {
     await waitFor(() => container.querySelector('span[title="src/child.ts"]') !== null);
   });
 
+  it('names the worktree as it reads the branch instead, so that its repository is checked', async () => {
+    const listed: ChangedFile[] = [
+      { path: 'src/branch.ts', status: 'A', lines_added: 1, lines_removed: 0, committed: true },
+    ];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.reject(new Error('worktree is gone'));
+      if (channel === IPC.GetChangedFilesFromBranch) return Promise.resolve(listed);
+      return Promise.resolve([]);
+    }) as typeof invoke);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <ChangedFilesList
+            worktreePath="/task"
+            projectRoot="/project"
+            branchName="task"
+            baseBranch="main"
+            isActive={false}
+          />
+        ),
+        container,
+      ),
+    );
+    await waitFor(() => container.querySelector('span[title="src/branch.ts"]') !== null);
+    expect(invoke).toHaveBeenCalledWith(IPC.GetChangedFilesFromBranch, {
+      worktreePath: '/task',
+      projectRoot: '/project',
+      branchName: 'task',
+      baseBranch: 'main',
+    });
+  });
+
   // Every task's panel mounts at startup, most of them behind the board.
   it('reads nothing while hidden and lists the files once shown', async () => {
     const listed: ChangedFile[] = [

@@ -1444,6 +1444,7 @@ describe('FinishDialog merge blocker', () => {
   it.each([
     ['docker', 'Commit or discard the changes in main first.'],
     ['operation', 'Finish or abort the Git operation in progress in main first.'],
+    ['repository', 'The worktree belongs to another repository.'],
   ])('blocks the merge on changes it never sets aside (%s)', async (blocked, note) => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';

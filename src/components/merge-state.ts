@@ -321,6 +321,7 @@ export function createMergeState(props: MergeStateProps) {
     const conflicts = conflictBlocker();
     if (conflicts) return conflicts;
     const target = targetUncommitted();
+    if (target?.blocked === 'repository') return 'The worktree belongs to another repository.';
     if (target?.blocked === 'operation')
       return `Finish or abort the Git operation in progress in ${baseBranchName()} first.`;
     if (target?.blocked === 'conflicts')

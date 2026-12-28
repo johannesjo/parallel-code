@@ -20,7 +20,6 @@ import {
 import {
   execStdout,
   containsBranch,
-  currentBranch,
   hasCommitsBeyond,
   statusPaths,
   PREAMBLE_ARTIFACT_PATHS,
@@ -29,6 +28,7 @@ import { taskCommitTimeEnv } from '../../ipc/commit-times.js';
 import { exec, runGit } from '../../ipc/git-exec.js';
 import { findNestedWork } from '../../ipc/nested-work.js';
 import { stageAll } from '../../ipc/sandboxed-git-ops.js';
+import { requireTaskBranch } from '../../ipc/worktree-owner.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   ApiLandSelfResult,
@@ -356,17 +356,7 @@ export class CoordinatorLanding {
     task: CoordinatedTask,
     assertAllowed: () => Promise<void>,
   ): Promise<void> {
-    const actualBranch = await currentBranch(task.worktreePath);
-    if (actualBranch === null) {
-      throw new Error(
-        `The worktree for '${task.branchName}' has a detached HEAD. Check out '${task.branchName}' before landing.`,
-      );
-    }
-    if (actualBranch !== task.branchName) {
-      throw new Error(
-        `Branch mismatch: the worktree is on '${actualBranch}' but the task expects '${task.branchName}'.`,
-      );
-    }
+    await requireTaskBranch(task.projectRoot, task.worktreePath, task.branchName);
 
     const preambleFiles = await detectPreambleFiles(task.worktreePath);
     const dirtyPathsBeforeStrip = await statusPaths(task.worktreePath);
@@ -698,6 +688,7 @@ export class CoordinatorLanding {
     // Strip injected preamble files before staging so they don't land in history,
     // then auto-commit any uncommitted changes in the task worktree before merging.
     if (task.worktreePath) {
+      await requireTaskBranch(task.projectRoot, task.worktreePath, task.branchName);
       await stripPreambleFromBranch(task);
       const env = await taskCommitTimeEnv(task.worktreePath, 'HEAD', task.baseBranch);
       try {

@@ -15,7 +15,7 @@ export const FILE_LIMITS = {
   'electron/documents/runs.ts': 1849,
   'electron/ipc/codex-chat.ts': 915,
   'electron/ipc/git-diff-base.ts': 832,
-  'electron/ipc/git-merge.ts': 1406,
+  'electron/ipc/git-merge.ts': 1386,
   'electron/ipc/git-undo.ts': 1157,
   'electron/ipc/git-worktree.ts': 990,
   'electron/ipc/git.ts': 1514,

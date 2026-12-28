@@ -42,6 +42,7 @@ import {
 import { findNestedWork } from './nested-work.js';
 import { getExtraFolderChanges } from './extra-folder-changes.js';
 import { markSandboxedCheckout } from './sandboxed-worktrees.js';
+import { requireReadable } from './worktree-owner.js';
 import { relocateWorktrees, type TaskWorktree } from './worktree-relink.js';
 import type { McpRuntime } from './mcp-runtime.js';
 import {
@@ -72,6 +73,15 @@ import {
 /** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
 const MAX_MERGE_IMPACT_CANDIDATES = 30;
 
+/** The branch to read for a task whose worktree cannot be read, which has to be the task's own. */
+async function taskBranchArgs(args: IpcArgs): Promise<{ projectRoot: string; branchName: string }> {
+  const projectRoot = projectRootArg(args);
+  const branchName = branchNameArg(args);
+  const worktreePath = optionalWorktreePath(args);
+  if (worktreePath) await requireReadable(projectRoot, worktreePath);
+  return { projectRoot, branchName };
+}
+
 /** Reject commit hashes that are not valid hex strings. */
 function validateCommitHash(hash: unknown, label: string): void {
   if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
@@ -95,9 +105,8 @@ export function registerGitHandlers(notify: Notify, delegation: McpRuntime['dele
     const worktreePath = worktreePathArg(args);
     return getChangedFilesWithNested(worktreePath, optionalBaseBranch(args));
   });
-  ipcMain.handle(IPC.GetChangedFilesFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
+  ipcMain.handle(IPC.GetChangedFilesFromBranch, async (_e, args) => {
+    const { projectRoot, branchName } = await taskBranchArgs(args);
     return getChangedFilesFromBranch(projectRoot, branchName, optionalBaseBranch(args));
   });
   ipcMain.handle(IPC.GetAllFileDiffs, (_e, args) => {
@@ -107,9 +116,8 @@ export function registerGitHandlers(notify: Notify, delegation: McpRuntime['dele
   ipcMain.handle(IPC.GetUncommittedChangedFiles, (_e, args) => {
     return getUncommittedChangedFilesWithNested(worktreePathArg(args), args.forCommit === true);
   });
-  ipcMain.handle(IPC.GetAllFileDiffsFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
+  ipcMain.handle(IPC.GetAllFileDiffsFromBranch, async (_e, args) => {
+    const { projectRoot, branchName } = await taskBranchArgs(args);
     return getAllFileDiffsFromBranch(projectRoot, branchName, optionalBaseBranch(args));
   });
   ipcMain.handle(IPC.ReadDiffSource, (_e, args) => {
@@ -122,9 +130,8 @@ export function registerGitHandlers(notify: Notify, delegation: McpRuntime['dele
     validateRelativePath(args.filePath, 'filePath');
     return getFileDiffWithNested(worktreePath, args.filePath, optionalBaseBranch(args));
   });
-  ipcMain.handle(IPC.GetFileDiffFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
+  ipcMain.handle(IPC.GetFileDiffFromBranch, async (_e, args) => {
+    const { projectRoot, branchName } = await taskBranchArgs(args);
     validateRelativePath(args.filePath, 'filePath');
     return getFileDiffFromBranch(projectRoot, branchName, args.filePath, optionalBaseBranch(args));
   });

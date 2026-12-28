@@ -73,12 +73,12 @@ import { repoHasOrigin } from './git-remotes.js';
 import {
   detectMainBranch,
   detectOneWayDiffRange,
-  getCurrentBranchName,
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
 import { getBranchWorktreePath } from './git-worktree.js';
 import { type MayGo, unmergedWork } from './unmerged-work.js';
 import { utf8Text } from './utf8-text.js';
+import { otherRepository, requireOwnTarget, requireTaskBranch } from './worktree-owner.js';
 import {
   baseUpstreamDivergence,
   conflictSourcesNote,
@@ -371,6 +371,8 @@ async function mergeTargetChanges(
   mainBranch: string,
 ): Promise<MergeTargetChanges | undefined> {
   try {
+    const other = await otherRepository(projectRoot, worktreePath);
+    if (other !== null) return { path: other, files: [], overlap: [], blocked: 'repository' };
     const mergeRoot = (await getBranchWorktreePath(projectRoot, mainBranch))?.path ?? projectRoot;
     const { stdout } = await exec('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
     const head = stdout.trim();
@@ -532,29 +534,6 @@ async function overlappingFiles(
 }
 
 /**
- * Refuses a merge while the task's worktree is not on the task's branch. AI
- * agents sometimes check out a different branch (or detach HEAD), and merging
- * the original branch would silently discard their work.
- */
-async function requireBranch(worktree: string, branchName: string): Promise<void> {
-  if (!fs.existsSync(worktree)) return;
-  const actualBranch = await getCurrentBranchName(worktree).catch(() => null);
-  if (actualBranch === null) {
-    throw new Error(
-      `The worktree for '${branchName}' has a detached HEAD. ` +
-        `Merging would use the stale branch ref and discard work. ` +
-        `Please check out '${branchName}' in the worktree first.`,
-    );
-  }
-  if (actualBranch !== branchName) {
-    throw new Error(
-      `Branch mismatch: the worktree is on '${actualBranch}' but the task expects '${branchName}'. ` +
-        `Changes on '${actualBranch}' would be lost. Please check out '${branchName}' in the worktree first, or update the task branch.`,
-    );
-  }
-}
-
-/**
  * Refuses a merge the checkout `root` cannot take, and reads what is uncommitted
  * there: `files` that git sees, and `hidden` ones that it was told not to look
  * for. The project's Kanban board (KANBAN.md) is edited in place by the app as
@@ -647,7 +626,8 @@ export function mergeTask(
     // Asked here, as the merge may have waited for others for minutes.
     await confirm?.();
     const mainBranch = baseBranch ?? (await detectMainBranch(projectRoot));
-    await requireBranch(taskWorktree, branchName);
+    await requireTaskBranch(projectRoot, taskWorktree, branchName);
+    if (mergeWorktreePath) await requireOwnTarget(projectRoot, mergeWorktreePath);
     requireApproved(await resolveCommit(projectRoot, `refs/heads/${branchName}`), approved);
     const { linesAdded, linesRemoved } = await computeBranchDiffStats(
       projectRoot,

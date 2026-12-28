@@ -92,3 +92,11 @@ it('asks to resolve conflicts, which git cannot set aside', () => {
     '/repo has unresolved conflicts, with uncommitted changes in 2 files: 1.ts, 2.ts. Resolve them first.',
   );
 });
+
+it('names the repository of the worktree when that is not the one of the project', () => {
+  const target = { path: '/old', files: [], overlap: [], blocked: 'repository' as const };
+  expect(canSetAside(target)).toBe(false);
+  expect(describeTargetChanges(target)).toBe(
+    "The task's worktree belongs to another repository than its project: /old. To merge the task, change the project's folder back in the project settings first.",
+  );
+});

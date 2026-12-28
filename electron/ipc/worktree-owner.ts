@@ -3,8 +3,9 @@
 
 import fs from 'fs';
 import path from 'path';
-import { commonGitDirOf } from './sandboxed-worktrees.js';
-import { commonDirAt, requireUnlocked } from './worktree-lock.js';
+import { getCurrentBranchName } from './git-diff-base.js';
+import { commonGitDirOf, realOrResolved, sameOrInside } from './sandboxed-worktrees.js';
+import { commonDirAt, listedFolder, requireUnlocked } from './worktree-lock.js';
 
 /**
  * Refuses to delete a worktree that is locked, or that belongs to another repository than the one
@@ -17,14 +18,98 @@ export async function requireRemovable(
 ): Promise<void> {
   await requireUnlocked(repoRoot, worktreePath);
   if (!fs.existsSync(repoRoot) || !(deleteBranch || fs.existsSync(worktreePath))) return;
-  const owner = repositoryOf(worktreePath);
-  if (owner === null || owner === (await commonDirAt(repoRoot))) return;
-  const other = path.basename(owner) === '.git' ? path.dirname(owner) : owner;
+  const other = await otherRepository(repoRoot, worktreePath);
+  if (other === null) return;
   throw new Error(
-    `The task's worktree belongs to another repository (${other}) than its project ` +
-      `(${repoRoot}), so nothing was deleted. To take the task out of the app and leave ` +
-      `${worktreePath} and its branch as they are, close it and choose “Remove from app”.`,
+    `${belongsTo(other, repoRoot)}, so nothing was deleted. To take the task out of the app and ` +
+      `leave ${worktreePath} and its branch as they are, close it and choose “Remove from app”.`,
   );
+}
+
+const FOLDER_BACK =
+  "To merge the task, change the project's folder back in the project settings first.";
+
+/**
+ * Refuses a merge at `repoRoot` that would not bring in the task's work: the worktree belongs to
+ * another repository, whose branch of that name is another one, or it is not on the task's
+ * branch. AI agents sometimes check out a different branch (or detach HEAD), and merging the
+ * original branch would silently discard their work.
+ */
+export async function requireTaskBranch(
+  repoRoot: string,
+  worktreePath: string,
+  branchName: string,
+): Promise<void> {
+  const foreign = await whyForeign(repoRoot, worktreePath);
+  if (foreign !== null) {
+    throw new Error(`${foreign}, so nothing was merged. ${FOLDER_BACK}`);
+  }
+  if (!fs.existsSync(worktreePath)) return;
+  const actualBranch = await getCurrentBranchName(worktreePath).catch(() => null);
+  if (actualBranch === null) {
+    throw new Error(
+      `The worktree for '${branchName}' has a detached HEAD. ` +
+        `Merging would use the stale branch ref and discard work. ` +
+        `Please check out '${branchName}' in the worktree first.`,
+    );
+  }
+  if (actualBranch !== branchName) {
+    throw new Error(
+      `Branch mismatch: the worktree is on '${actualBranch}' but the task expects '${branchName}'. ` +
+        `Changes on '${actualBranch}' would be lost. Please check out '${branchName}' in the worktree first, or update the task branch.`,
+    );
+  }
+}
+
+/**
+ * Refuses a merge at `repoRoot` that would land in a checkout of another repository, such as the
+ * worktree that a parent task still has there.
+ */
+export async function requireOwnTarget(repoRoot: string, target: string): Promise<void> {
+  const other = await otherRepository(repoRoot, target);
+  if (other === null) return;
+  throw new Error(
+    `The merge would land in ${target}, which belongs to another repository (${other}) than the ` +
+      `project (${repoRoot}), so nothing was merged. ${FOLDER_BACK}`,
+  );
+}
+
+/**
+ * Refuses to read a task's branch at `repoRoot` in place of its worktree when that belongs to
+ * another repository: a branch of the same name here is not the task's.
+ */
+export async function requireReadable(repoRoot: string, worktreePath: string): Promise<void> {
+  const foreign = await whyForeign(repoRoot, worktreePath);
+  if (foreign !== null) throw new Error(`${foreign}, so its changes cannot be read there.`);
+}
+
+/** Why a worktree does not count as one of the repository at `repoRoot`, or null if it does. */
+async function whyForeign(repoRoot: string, worktreePath: string): Promise<string | null> {
+  const listed = isListed(await commonDirAt(repoRoot), worktreePath);
+  // Asked first: the folder that a gone worktree was in may lie in another repository.
+  if (listed && !fs.existsSync(worktreePath)) return null;
+  const other = await otherRepository(repoRoot, worktreePath);
+  if (other !== null) return belongsTo(other, repoRoot);
+  if (listed || repositoryOf(worktreePath) !== null || sameOrInside(worktreePath, repoRoot))
+    return null;
+  // Its repository is gone or was moved, or it was outside of it and is gone itself.
+  return (
+    `No repository was found for the task's worktree (${worktreePath}), and its project ` +
+    `(${repoRoot}) does not list it as its own`
+  );
+}
+
+const belongsTo = (other: string, repoRoot: string) =>
+  `The task's worktree belongs to another repository (${other}) than its project (${repoRoot})`;
+
+/** The folder of the repository a worktree belongs to, if that is not the one at `repoRoot`. */
+export async function otherRepository(
+  repoRoot: string,
+  worktreePath: string,
+): Promise<string | null> {
+  const owner = repositoryOf(worktreePath);
+  if (owner === null || owner === (await commonDirAt(repoRoot))) return null;
+  return path.basename(owner) === '.git' ? path.dirname(owner) : owner;
 }
 
 /**
@@ -34,6 +119,17 @@ export async function requireRemovable(
  */
 function repositoryOf(worktreePath: string): string | null {
   return usableCommonDir(worktreePath) ?? usableCommonDir(path.dirname(worktreePath));
+}
+
+/** Whether git still knows a worktree at that place, even if nothing is there any more. */
+function isListed(commonDir: string, worktreePath: string): boolean {
+  const worktrees = path.join(commonDir, 'worktrees');
+  if (!fs.existsSync(worktrees)) return false;
+  const folder = realOrResolved(worktreePath);
+  return fs.readdirSync(worktrees).some((name) => {
+    const listed = listedFolder(path.join(worktrees, name));
+    return listed !== null && realOrResolved(listed) === folder;
+  });
 }
 
 function usableCommonDir(folder: string): string | null {

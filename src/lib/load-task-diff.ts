@@ -48,6 +48,7 @@ export async function loadTaskDiff(
   } catch (error) {
     if (projectRoot && branchName) {
       const rawDiff = await invoke<string>(IPC.GetAllFileDiffsFromBranch, {
+        worktreePath,
         projectRoot,
         branchName,
         baseBranch,

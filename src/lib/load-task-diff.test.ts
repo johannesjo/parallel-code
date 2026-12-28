@@ -36,6 +36,7 @@ it('falls back to the branch when the worktree is unavailable', async () => {
     }),
   ).resolves.toEqual({ rawDiff: 'branch diff', cwd: '/repo' });
   expect(invoke).toHaveBeenLastCalledWith(IPC.GetAllFileDiffsFromBranch, {
+    worktreePath: '/missing',
     projectRoot: '/repo',
     branchName: 'task',
     baseBranch: 'main',

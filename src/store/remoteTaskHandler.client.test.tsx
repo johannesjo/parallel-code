@@ -1353,6 +1353,7 @@ it.each([
   [{ overlap: [] }, 'set-aside', 'warning', true],
   [{ overlap: ['notes.txt'] }, 'blocked', 'blocked', false],
   [{ overlap: [], ignored: ['docs/plan.md'] }, 'blocked', 'blocked', false],
+  [{ overlap: [], blocked: 'repository' }, 'blocked', 'blocked', false],
 ])(
   'tells the phone about files where the merge lands (%j: %s)',
   async (found, targetChanges, status, canMerge) => {
