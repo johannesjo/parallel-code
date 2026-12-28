@@ -33,9 +33,9 @@ The Android app lists Project chat among the tasks and opens the same conversati
 On Android, the native app adds agent notifications that need no HTTPS setup, a home-screen widget, and voice input.
 
 1. On your phone, install [Parallel Code from Google Play](https://play.google.com/store/apps/details?id=com.parallelcode.phone).
-2. In the app, scan the QR code from **Connect phone** or paste its link, then enter the desktop PIN to enable replies. If the scanner does not open, or the app closes when you start it, paste the link.
+2. In the app, scan the QR code from **Connect phone** or paste its link, then enter the desktop PIN to enable replies. If the scanner does not open, paste the link.
 
-On Android 17 and later, Android blocks apps from other devices on your Wi-Fi until you allow it. The app asks for that access once it is linked to your computer's Wi-Fi address; without it the app stays on **Reaching your computer…**. If you declined, tap **Allow access** on that screen. The app does not ask when it is linked through a Tailscale address. Version 0.2.0 does not ask at all: on Android 17, link that version through Tailscale.
+On Android 17 and later, Android blocks apps from other devices on your Wi-Fi until you allow it. The app asks for that access once it is linked to your computer's Wi-Fi address; without it the app stays on **Reaching your computer…**. If you declined, tap **Allow access** on that screen. The app does not ask when it is linked through a Tailscale address.
 
 Google Play keeps the app up to date. A copy you installed from an APK file instead checks GitHub for a newer release once a day; you can turn that off under **Settings → About**.
 
