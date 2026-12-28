@@ -130,7 +130,8 @@ See `electron/remote/route-table.ts` and `electron/remote/protocol.ts`.
 | Agents       | `GET /api/mobile/agents` (paired) → `[{ id, name, isDefault, models, efforts, configuredModel, configuredEffort }]`; `403` on older desktops |
 | New task     | `POST /api/mobile/tasks` with `{ projectId, name, prompt, agentId?, model?, effort? }` (paired); returns `{ taskId }`                        |
 | Usage        | `GET /api/mobile/usage`; the desktop status bar's snapshot, readable view-only                                                               |
-| Notes        | `GET` / `PUT /api/mobile/notes/<taskId>` with `{ notes }`; reading works view-only, saving needs pairing                                     |
+| Read notes   | `GET /api/mobile/notes/<taskId>` → `{ notes, version }`; readable view-only                                                                  |
+| Save notes   | `PUT /api/mobile/notes/<taskId>` with `{ notes, base? }` (paired), `base` the `version` read; `409` with `{ notes, version }` if outdated    |
 | Close task   | `POST /api/mobile/tasks/<taskId>/close` with `{ force }` (paired); `409` with `{ warnings }` when work would be lost                         |
 | Changes      | `GET /api/mobile/tasks/<taskId>/diff` → `{ diff, truncated, unsupported }`; readable view-only                                               |
 | Reply        | `input` with `submit: true` and a `requestId`; confirmed by `input-result`                                                                   |
