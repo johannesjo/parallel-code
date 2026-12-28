@@ -4,7 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
-import { retryTeleportInRepo, toggleNewTaskPanel } from '../store/navigation';
+import {
+  DRAFT_OPEN_MESSAGE,
+  retryTeleportInRepo,
+  startProjectTask,
+  toggleNewTaskPanel,
+} from '../store/navigation';
 import { clearNotification } from '../store/notification';
 import { refreshSpConnection } from '../store/superProductivity';
 import { openBeside } from './board/TaskStatus';
@@ -1810,4 +1815,70 @@ it('offers no cloud session browse once a PR is checked out', async () => {
   host.querySelector<HTMLButtonElement>('.github-item-option')?.click();
   await vi.waitFor(() => expect(host.textContent).toContain('Checks out PR #7'));
   expect(buttonTexts()).not.toContain('Teleport from cloud');
+});
+
+const twoProjects = [
+  { id: 'project', name: 'Project', path: '/project', color: '#abc' },
+  { id: 'other', name: 'Other', path: '/other', color: '#def' },
+];
+const chosenProject = () =>
+  host.querySelector<HTMLSelectElement>('[data-nav-field="project"] select')?.value;
+
+it('switches the open form to the project whose New task was chosen, keeping what was typed', () => {
+  renderDraft(null);
+  typePrompt('Half a thought');
+  expect(chosenProject()).toBe('project');
+
+  startProjectTask('other');
+
+  expect(chosenProject()).toBe('other');
+  expect(host.querySelector('textarea')?.value).toBe('Half a thought');
+  expect(invoke).toHaveBeenCalledWith(IPC.GetBranches, { projectRoot: '/other' });
+  expect(store.notification).toBeNull();
+});
+
+function renderDraft(prefill: typeof store.newTaskPrefillPrompt, dropUrl: string | null = null) {
+  dispose();
+  host.replaceChildren();
+  setStore({
+    projects: twoProjects,
+    lastProjectId: 'project',
+    newTaskPrefillPrompt: prefill,
+    newTaskDropUrl: dropUrl,
+  });
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+}
+
+it('takes the chosen project for a form that still asks for one', () => {
+  renderDraft({ prompt: 'Free', projectId: null, documentProjectId: 'docs' });
+  expect(chosenProject()).toBe('');
+
+  startProjectTask('other');
+
+  expect(chosenProject()).toBe('other');
+});
+
+it('moves a dropped link to the chosen project', () => {
+  renderDraft(null, 'https://github.com/o/r/issues/7');
+  expect(chosenProject()).toBe('project');
+
+  startProjectTask('other');
+
+  expect(chosenProject()).toBe('other');
+  expect(host.querySelector('textarea')?.value).toBe('review https://github.com/o/r/issues/7');
+});
+
+it('leaves a canvas draft in its project and says why', () => {
+  renderDraft({
+    prompt: 'Branch',
+    projectId: 'project',
+    canvasSource: { taskId: 'task', canvas: 'mindmap', nodeId: 'node' },
+  });
+
+  startProjectTask('other');
+
+  const field = host.querySelector('[data-nav-field="project"]');
+  expect(field?.textContent).toContain('Project');
+  expect(field?.textContent).not.toContain('Other');
+  expect(store.notification).toBe(DRAFT_OPEN_MESSAGE);
 });

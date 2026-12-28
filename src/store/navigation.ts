@@ -17,7 +17,7 @@ import { matchProject, reorderTaskInTileOrder } from './tasks';
 import { closeProjectPages, openBoardSidePanel } from './project-pages';
 import { effectiveAgentId } from './agent-select';
 import { projectThreadId, shownProjectId } from './project-thread-view';
-import { restoreFailedDraft, setOpenDraftAside } from './task-creation';
+import { moveOpenDraft, restoreFailedDraft, setOpenDraftAside } from './task-creation';
 import { computeTileOrder, reorderBlock } from './sidebar-order';
 
 const AI_TERMINAL_PREFIX = 'ai-terminal:';
@@ -278,9 +278,13 @@ export function openNewTaskDraft(draft: {
   return fresh;
 }
 
-/** Opens a blank new-task form for the project. */
+/**
+ * Opens a blank new-task form for the project. A form that is already open
+ * keeps what was typed and switches to the project, as its project field would.
+ */
 export function startProjectTask(projectId: string): void {
-  openNewTaskDraft({ prompt: '', projectId });
+  if (openNewTaskDraft({ prompt: '', projectId })) return;
+  if (!moveOpenDraft(projectId)) showNotification(DRAFT_OPEN_MESSAGE);
 }
 
 /**

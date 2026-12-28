@@ -11,7 +11,11 @@ import { holdTaskSuggestion } from '../store/task-suggestions';
 import { markSuggestionStarted, proposalCreatorFor } from '../store/task-proposals';
 import { nameTaskWithModel } from '../store/model-task-name';
 import { activeFeatureHint, markFeatureHintSeen } from '../store/onboarding';
-import { createTaskInBackground, registerOpenDraft } from '../store/task-creation';
+import {
+  createTaskInBackground,
+  registerDraftMove,
+  registerOpenDraft,
+} from '../store/task-creation';
 import type { CreateTaskOptions } from '../store/tasks';
 import {
   createSignal,
@@ -1277,6 +1281,20 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     };
   }
 
+  function changeProject(id: string | null): void {
+    setSelectedProjectId(id);
+    // Blocks belong to a project.
+    setSpBlock('auto');
+  }
+
+  /** "New task" chosen on a project while the form is open; false when the project is fixed. */
+  function moveToProject(id: string): boolean {
+    if (id === selectedProjectId()) return true;
+    if (loading() || canvasPrefill()?.canvasSource) return false;
+    changeProject(id);
+    return true;
+  }
+
   /**
    * Focuses the prompt, or — while it is hidden for a teleport — the submit
    * button, falling back to the panel while branches load so Escape still
@@ -1294,6 +1312,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     registerFocusFn('new-task', focusEntry);
     onCleanup(() => unregisterFocusFn('new-task'));
     onCleanup(registerOpenDraft(openDraft));
+    onCleanup(registerDraftMove(moveToProject));
   });
   createEffect(() => {
     if (!props.open) return;
@@ -1562,11 +1581,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   id={projectSelectId}
                   value={selectedProjectId()}
                   placeholder="Select a project"
-                  onChange={(id) => {
-                    setSelectedProjectId(id);
-                    // Blocks belong to a project.
-                    setSpBlock('auto');
-                  }}
+                  onChange={changeProject}
                 />
               </Show>
             </Show>

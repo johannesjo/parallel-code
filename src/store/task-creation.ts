@@ -91,6 +91,22 @@ export function registerOpenDraft(read: () => FailedDraft | null): () => void {
   };
 }
 
+// Switches the open New task panel's project; null while no panel is mounted.
+let moveDraft: ((projectId: string) => boolean) | null = null;
+
+/** Lets the mounted New task panel switch projects from outside; returns the unregister. */
+export function registerDraftMove(move: (projectId: string) => boolean): () => void {
+  moveDraft = move;
+  return () => {
+    if (moveDraft === move) moveDraft = null;
+  };
+}
+
+/** Switches the open draft to the project; false when its project is fixed. */
+export function moveOpenDraft(projectId: string): boolean {
+  return moveDraft?.(projectId) ?? false;
+}
+
 /** Keeps the open panel's draft for the next New task, ahead of failed ones:
  *  it is what the user was working on last. */
 export function setOpenDraftAside(): void {
