@@ -3,10 +3,12 @@ import type { ConsultRun } from '../ipc/ask-code.js';
 import {
   CONSULT_LIMITS,
   type ConsultAgent,
+  type ConsultCanceller,
   type ConsultView,
   consultNoticeText,
 } from '../shared/consult.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
+import { CLOSING_RUN_MESSAGE } from '../shared/verification-run.js';
 
 /** Where a consult runs, as the renderer resolves it; it refuses when consults are off. */
 export interface ConsultContext {
@@ -24,6 +26,8 @@ export interface ConsultDeps {
   run: (run: ConsultRun, send: (msg: unknown) => void) => void;
   cancel: (requestId: string) => void;
   resolve: (taskId: string, agent: ConsultAgent) => Promise<ConsultContext>;
+  /** Whether a coordinator is closing the task; the renderer learns of that only at the end. */
+  isTaskClosing: (taskId: string) => boolean;
   changed: (taskId: string, consults: ConsultView[]) => void;
   newId?: () => string;
   now?: () => number;
@@ -32,6 +36,13 @@ export interface ConsultDeps {
 export interface ConsultCaller {
   taskId: string;
   agentId: string;
+}
+
+export interface PendingNotice {
+  agentId: string;
+  text: string;
+  /** A close stops the asking agent too; one the user restarts is still to be told. */
+  outlivesSession: boolean;
 }
 
 interface ConsultRecord extends ConsultView {
@@ -48,6 +59,13 @@ export class ConsultError extends Error {
     this.status = status;
   }
 }
+
+/** What the asking agent reads as the reason. */
+const CANCELLED: Record<ConsultCanceller, string> = {
+  agent: 'Cancelled.',
+  user: 'Cancelled by the user.',
+  close: 'Cancelled because the task was being closed.',
+};
 
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -92,6 +110,7 @@ export class ConsultService {
         throw new ConsultError('This requestId was already used for a different consult.', 409);
       return { consultId: existing.id, state: existing.state };
     }
+    if (this.deps.isTaskClosing(caller.taskId)) throw new ConsultError(CLOSING_RUN_MESSAGE, 409);
     this.assertCapacity(caller.taskId);
     const record: ConsultRecord = {
       id: this.deps.newId?.() ?? randomUUID(),
@@ -151,15 +170,23 @@ export class ConsultService {
     };
   }
 
-  /** `by: 'user'` tells the asking agent; an agent cancelling its own consult needs no notice. */
-  cancel(taskId: string, consultId: unknown, by: 'agent' | 'user'): ConsultView['state'] {
+  /** Tells the asking agent, unless it cancelled its own consult. */
+  cancel(taskId: string, consultId: unknown, by: ConsultCanceller): ConsultView['state'] {
     const r = this.find(taskId, consultId);
     if (r.state !== 'running') return r.state;
-    this.finish(r, 'cancelled', by === 'user' ? 'Cancelled by the user.' : 'Cancelled.');
+    this.finish(r, 'cancelled', CANCELLED[by]);
+    r.cancelledBy = by;
     if (by === 'agent') r.notice = 'none';
     this.deps.cancel(r.id);
     this.emit(taskId);
     return r.state;
+  }
+
+  /** A close begins, which deletes the folder the runs work in: stop them. The consults stay
+   *  until `closeTask`, so that the agent of a task that is kept after all learns of it. */
+  cancelForClose(taskId: string): void {
+    for (const r of [...this.records.values()])
+      if (r.taskId === taskId) this.cancel(taskId, r.id, 'close');
   }
 
   /** The task closed: stop its runs and forget its consults. */
@@ -179,10 +206,17 @@ export class ConsultService {
   }
 
   /** The notice line to type into the asking agent, or null when none is due. */
-  pendingNotice(consultId: string): { agentId: string; text: string } | null {
+  pendingNotice(consultId: string): PendingNotice | null {
     const r = this.records.get(consultId);
     if (!r || r.notice !== 'pending') return null;
-    return { agentId: r.callerAgentId, text: consultNoticeText(r) };
+    // An agent that the close is stopping may still show its prompt, and would take the notice
+    // with it.
+    if (this.deps.isTaskClosing(r.taskId)) return null;
+    return {
+      agentId: r.callerAgentId,
+      text: consultNoticeText(r),
+      outlivesSession: r.cancelledBy === 'close',
+    };
   }
 
   setNotice(consultId: string, notice: 'delivered' | 'dropped' | 'failed'): void {

@@ -68,18 +68,22 @@ export async function codexServerDeprecatesConfigFlag(
 /** Off: the MCP servers that plugins bring, and the one behind the apps of a ChatGPT login. */
 const NO_PLUGINS_OR_APPS = ['-c', 'features.plugins=false', '-c', 'features.apps=false'];
 
+/** The `codex exec` run that Codex is asked about, as its config files depend on both. */
+interface CodexRun {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  /** Stops asking, for a run that is cancelled before it starts. */
+  signal?: AbortSignal;
+}
+
 /**
  * The flags that keep all of the user's MCP servers out of a `codex exec` run with this `cwd`
  * and `env`. Codex has no switch for those in its config files, so each is turned off by name.
  * Rejects if Codex can't list them, since the run would then start them.
  */
-export async function codexWithoutMcpServers(
-  command: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<string[]> {
+export async function codexWithoutMcpServers(command: string, run: CodexRun): Promise<string[]> {
   try {
-    const servers = await listMcpServers(command, cwd, env);
+    const servers = await listMcpServers(command, run);
     return [...NO_PLUGINS_OR_APPS, '-c', serversTurnedOff([CHATGPT_APPS, ...servers])];
   } catch (err) {
     throw new Error(
@@ -105,19 +109,20 @@ const CHATGPT_APPS: McpServer = { name: 'codex_apps' };
  * does it touch the user's files, as asking `codex app-server` would: up to 0.144, that one can
  * add a line to `config.toml`.
  */
-async function listMcpServers(
-  command: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Promise<McpServer[]> {
-  const signal = AbortSignal.timeout(MCP_LIST_TIMEOUT_MS);
+async function listMcpServers(command: string, run: CodexRun): Promise<McpServer[]> {
+  const { cwd, env } = run;
+  const timeout = AbortSignal.timeout(MCP_LIST_TIMEOUT_MS);
+  const signal = run.signal ? AbortSignal.any([run.signal, timeout]) : timeout;
   const list = (config: string[]) => {
     const args = [...NO_PLUGINS_OR_APPS, ...config, 'mcp', 'list', '--json'];
     return promisify(execFile)(command, args, { cwd, env, signal, windowsHide: true });
   };
   // Keeps Codex from asking each HTTP server whether it wants a login. Refused before 0.176.0.
   const noLoginLookup = ['-c', 'mcp_oauth_credentials_store="disabled"'];
-  const { stdout } = await list(noLoginLookup).catch(() => list([]));
+  const { stdout } = await list(noLoginLookup).catch((err: unknown) => {
+    if (signal.aborted) throw err;
+    return list([]);
+  });
   const servers: unknown = JSON.parse(stdout);
   if (!Array.isArray(servers) || !servers.every((server) => typeof server?.name === 'string')) {
     throw new Error('Codex did not list them');

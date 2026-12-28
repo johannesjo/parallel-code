@@ -1,6 +1,7 @@
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import type { ChildProcess } from 'child_process';
 import { spawnTask } from '../task-resources/controller.js';
+import { stopProcessGroup } from './git-exec.js';
 import { trackOwnedProcess, type ProcessOwner } from './process-owners.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
@@ -68,15 +69,28 @@ const taskOwner = (args: AskCodeRequest): ProcessOwner | undefined =>
   args.taskId ? { kind: 'task', taskId: args.taskId } : undefined;
 
 /** What a request's slot holds on to: its CLI, or a Codex run from before its CLI starts. */
-type StoppableRun = Pick<ChildProcess, 'kill'>;
+interface StoppableRun {
+  stop: () => void;
+}
+
+/** Stops a CLI and the processes it started, which can hold the worktree just as it does. */
+function stopCli({ pid, exitCode, signalCode }: ChildProcess): void {
+  // Windows can give the pid of a CLI that has exited to another program at once. Elsewhere
+  // the group keeps it for as long as something the CLI started still runs.
+  const isGone = process.platform === 'win32' && (exitCode !== null || signalCode !== null);
+  if (pid !== undefined && !isGone) void stopProcessGroup(pid);
+}
+
+/** Gives a CLI a process group of its own, which `stopCli` needs everywhere but on Windows. */
+const ownGroup = () => ({ detached: process.platform !== 'win32' });
 
 const activeRequests = new RequestRegistry<StoppableRun>({
   maxConcurrent: ASK_CODE_MAX_CONCURRENT,
   timeoutMs: ASK_CODE_TIMEOUT_MS,
 });
 
-/** The card requests still going, so that closing their task can stop them. */
-const cardRequests = new Map<string, { taskId: string; send: (msg: unknown) => void }>();
+/** The requests about a task still going, so that closing the task can stop them. */
+const taskRequests = new Map<string, { taskId: string; send: (msg: unknown) => void }>();
 
 /** Agent consults get their own slots, so running ones never starve tours and reviews. */
 const consultRequests = new RequestRegistry<StoppableRun>({
@@ -117,8 +131,9 @@ export function cancelConsult(requestId: string): void {
   consultRequests.cancel(requestId);
 }
 
-/** The app is quitting; a consult may run for minutes and must not outlive it. */
-export function cancelAllConsults(): void {
+/** The app is quitting, which the CLIs would outlive in process groups of their own. */
+export function cancelAllAskCode(): void {
+  activeRequests.cancelAll();
   consultRequests.cancelAll();
 }
 
@@ -170,22 +185,22 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   cancelAskAboutCode(requestId);
 
   const sendToChannel = (msg: unknown) => {
-    if (asRecord(msg).type === 'done') cardRequests.delete(requestId);
+    if (asRecord(msg).type === 'done') taskRequests.delete(requestId);
     if (!win.isDestroyed()) win.webContents.send(`channel:${channelId}`, msg);
   };
 
   if (provider === 'codex') askAboutCodeCodex(args, sendToChannel, activeRequests);
   else askAboutCodeClaude(args, sendToChannel, activeRequests);
-  if (args.purpose === 'card' && args.taskId)
-    cardRequests.set(requestId, { taskId: args.taskId, send: sendToChannel });
+  if (args.taskId) taskRequests.set(requestId, { taskId: args.taskId, send: sendToChannel });
 }
 
 /**
- * Stops the model requests of a task's cards. Their CLIs run in its worktree, and Windows
- * does not delete a folder that is a running process's working directory.
+ * Stops the model requests about a task: its cards, reviews, tours and questions. Their CLIs
+ * run in its worktree, and Windows does not delete a folder that is a running process's
+ * working directory.
  */
-export function cancelCardRequests(taskId: string): void {
-  for (const [requestId, request] of [...cardRequests]) {
+export function cancelTaskRequests(taskId: string): void {
+  for (const [requestId, request] of [...taskRequests]) {
     if (request.taskId !== taskId) continue;
     // Before the CLI ends, which would be reported as a failure of the model.
     request.send({ type: 'error', text: 'Stopped: the task is being closed.' });
@@ -261,7 +276,7 @@ function followCli(
   // A CLI that gives up early closes the pipe. What it says about that is the better reason.
   proc.stdin?.on('error', (err: Error) => {
     unsent = `Could not send the prompt: ${err.message}`;
-    proc.kill('SIGTERM');
+    stopCli(proc);
   });
   proc.stdin?.end(prompt);
 }
@@ -336,17 +351,18 @@ function askAboutCodeClaude(
         stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         taskGroup: args.taskId,
         windowsHide: consult,
+        ...ownGroup(),
       },
     ),
     taskOwner(args),
   );
 
-  const session = AskCodeSession.start(
+  const session = AskCodeSession.start<StoppableRun>(
     registry,
     requestId,
-    proc,
+    { stop: () => stopCli(proc) },
     send,
-    (request) => request.kill('SIGTERM'),
+    (run) => run.stop(),
     askCodeTimeoutMs(args.purpose),
   );
 
@@ -449,33 +465,36 @@ function askAboutCodeCodex(
     ...(away ? neutralFolderEnv() : {}),
   };
   let proc: ChildProcess | undefined;
-  let stopped = false;
+  const setup = new AbortController();
   // The slot is held from here on, so a run stopped while Codex is asked for its flags
   // and MCP servers never starts.
   const session = AskCodeSession.start<StoppableRun>(
     registry,
     args.requestId,
     {
-      kill: (signal) => {
-        stopped = true;
-        return proc?.kill(signal) ?? true;
+      stop: () => {
+        setup.abort();
+        if (proc) stopCli(proc);
       },
     },
     send,
-    (request) => request.kill('SIGTERM'),
+    (run) => run.stop(),
     askCodeTimeoutMs(args.purpose),
   );
-  Promise.all([codexExecHasFlags('codex', cwd), codexWithoutMcpServers('codex', cwd, env)])
+  Promise.all([
+    codexExecHasFlags('codex', cwd),
+    codexWithoutMcpServers('codex', { cwd, env, signal: setup.signal }),
+  ])
     .then(([hasFlags, noMcpServers]) => {
-      const launch = { cwd, env, hasFlags, noMcpServers };
-      if (!stopped) proc = startCodexExec(args, launch, session, send);
-      else if (session.complete()) send({ type: 'done', exitCode: null });
+      setup.signal.throwIfAborted();
+      proc = startCodexExec(args, { cwd, env, hasFlags, noMcpServers }, session, send);
     })
     .catch((err: unknown) => {
       session.cleanup();
       if (!session.complete()) return;
-      send({ type: 'error', text: errMessage(err) });
-      send({ type: 'done', exitCode: 1 });
+      const stopped = setup.signal.aborted;
+      if (!stopped) send({ type: 'error', text: errMessage(err) });
+      send({ type: 'done', exitCode: stopped ? null : 1 });
     });
 }
 
@@ -528,6 +547,7 @@ function startCodexExec(
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: consult,
         taskGroup: args.taskId,
+        ...ownGroup(),
       },
     ),
     taskOwner(args),

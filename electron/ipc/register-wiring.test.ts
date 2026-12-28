@@ -10,6 +10,7 @@ import { keepsCommitTimes, setKeepCommitTimes } from './commit-times.js';
 import type { Notify } from './notify.js';
 import { registerAllHandlers } from './register.js';
 import { ConsultService } from '../mcp/consult.js';
+import { stopTaskCapture } from './task-screens.js';
 
 /**
  * Guards the wiring of `registerAllHandlers` while it is split into modules:
@@ -19,15 +20,23 @@ import { ConsultService } from '../mcp/consult.js';
 
 type Handler = (event: unknown, args: Record<string, unknown>) => unknown;
 
-const { handlers, duplicates, coordinatorNotify, onPtyEvent, showOpenDialog, loadAppState } =
-  vi.hoisted(() => ({
-    handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
-    duplicates: [] as string[],
-    coordinatorNotify: vi.fn<(notify: Notify) => void>(),
-    onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
-    showOpenDialog: vi.fn(),
-    loadAppState: vi.fn((): string | null => null),
-  }));
+const {
+  handlers,
+  duplicates,
+  coordinatorNotify,
+  coordinatorStopBeforeClose,
+  onPtyEvent,
+  showOpenDialog,
+  loadAppState,
+} = vi.hoisted(() => ({
+  handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
+  duplicates: [] as string[],
+  coordinatorNotify: vi.fn<(notify: Notify) => void>(),
+  coordinatorStopBeforeClose: vi.fn<(stop: (taskId: string) => void) => void>(),
+  onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
+  showOpenDialog: vi.fn(),
+  loadAppState: vi.fn((): string | null => null),
+}));
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -55,11 +64,16 @@ vi.mock('./persistence.js', async (original) => ({
   loadAppState,
   saveAppState: vi.fn(),
 }));
+vi.mock('./task-screens.js', async (original) => ({
+  ...(await original<typeof import('./task-screens.js')>()),
+  stopTaskCapture: vi.fn(),
+}));
 // Only what `ensureCoordinator` calls exists, so StartMCPServer stops right after it.
 vi.mock('../mcp/coordinator.js', () => ({
   Coordinator: class {
     setOrchestrationEnabled(): void {}
     setNotify = coordinatorNotify;
+    setStopBeforeClose = coordinatorStopBeforeClose;
     setSessionMcpProvider(): void {}
   },
 }));
@@ -210,11 +224,15 @@ describe('registerAllHandlers wiring', () => {
     ).toEqual([]);
   });
 
-  it('stops the consults of a sub-task that the coordinator closed', async () => {
+  it('stops what runs in a sub-task when its close begins, and forgets its consults at the end', async () => {
+    const cancelForClose = vi.spyOn(ConsultService.prototype, 'cancelForClose');
     const closeTask = vi.spyOn(ConsultService.prototype, 'closeTask');
     const { send } = register();
     await startCoordinator();
     const notify = coordinatorNotify.mock.lastCall?.[0];
+    coordinatorStopBeforeClose.mock.lastCall?.[0]('child');
+    expect(cancelForClose).toHaveBeenCalledExactlyOnceWith('child');
+    expect(stopTaskCapture).toHaveBeenCalledExactlyOnceWith('child');
     notify?.(IPC.MCP_TaskStateSync, { taskId: 'child' });
     expect(closeTask).not.toHaveBeenCalled();
     notify?.(IPC.MCP_TaskClosed, { taskId: 'child' });

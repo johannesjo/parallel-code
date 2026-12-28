@@ -58,6 +58,7 @@ import {
   cancelTaskScreens,
   captureTaskScreens,
   stopAllTaskScreens,
+  stopTaskCapture,
 } from './task-screens.js';
 import type { ServeCommands } from '../shared/task-screens.js';
 
@@ -231,6 +232,19 @@ describe('captureTaskScreens', () => {
     await expect(captureTaskScreens({ ...args, onAsk })).rejects.toThrow('cancelled');
     expect(mockServe).not.toHaveBeenCalled();
     expect(capture.end).toHaveBeenCalled();
+  });
+
+  // A coordinator stops it before a close, after which the task may still be kept.
+  it('stops a running capture for a close, but keeps finished screenshots', async () => {
+    const capture = answerWith({ shots: [login] });
+    const { shots } = await captureTaskScreens(args);
+    stopTaskCapture('t1');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(existsSync(shots[0].after.path)).toBe(true);
+
+    const onAsk = () => stopTaskCapture('t1');
+    await expect(captureTaskScreens({ ...args, onAsk })).rejects.toThrow('cancelled');
+    expect(capture.stop).toHaveBeenCalledWith('cancelled');
   });
 
   it('names the files that serving the task changed in it', async () => {

@@ -131,6 +131,41 @@ describe('consult notices', () => {
     expect(deliverCalls()).toEqual([[IPC.ConsultRequest, { action: 'deliver', consultId: 'c1' }]]);
   });
 
+  it('keeps the notice of a close until the task stays open and its agent runs again', () => {
+    setStore('tasks', task.id, 'closingStatus', 'closing');
+    setStore('agents', 'agent-1', 'status', 'running');
+    const cancelled = consult({ state: 'cancelled', cancelledBy: 'close' });
+    listeners.get(IPC.ConsultChanged)?.({ taskId: task.id, consults: [cancelled] });
+    vi.advanceTimersByTime(1_000);
+    expect(deliverCalls()).toEqual([]);
+
+    // The removal failed; the close had stopped the agent.
+    setStore('tasks', task.id, 'closingStatus', 'error');
+    setStore('agents', 'agent-1', 'status', 'exited');
+    vi.advanceTimersByTime(1_000);
+    expect(deliverCalls()).toEqual([]);
+
+    setStore('agents', 'agent-1', 'status', 'running');
+    vi.advanceTimersByTime(500);
+    expect(deliverCalls()).toHaveLength(1);
+  });
+
+  it('tells a chat of a cancel by a close, though its session is no agent here', () => {
+    setStore('tasks', task.id, 'closingStatus', 'closing');
+    const cancelled = consult({
+      state: 'cancelled',
+      cancelledBy: 'close',
+      callerAgentId: 'chat-session',
+    });
+    listeners.get(IPC.ConsultChanged)?.({ taskId: task.id, consults: [cancelled] });
+    vi.advanceTimersByTime(1_000);
+    expect(deliverCalls()).toEqual([]);
+
+    setStore('tasks', task.id, 'closingStatus', 'error');
+    vi.advanceTimersByTime(500);
+    expect(deliverCalls()).toHaveLength(1);
+  });
+
   it('waits while the user has an unsent draft in the task prompt', () => {
     setStore('tasks', task.id, 'promptDraft', 'half-typed');
     listeners.get(IPC.ConsultChanged)?.({ taskId: task.id, consults: [consult()] });

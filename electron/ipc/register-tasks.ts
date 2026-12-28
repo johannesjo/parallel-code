@@ -33,6 +33,18 @@ export interface TaskHandlerDeps {
   taskNames: Map<string, string>;
 }
 
+/** Closes a parent; its consults stop first, and are forgotten only once it is closed. */
+async function closingConsults<T>(
+  consults: ConsultService,
+  taskId: string,
+  close: () => Promise<T>,
+): Promise<T> {
+  consults.cancelForClose(taskId);
+  const result = await close();
+  consults.closeTask(taskId);
+  return result;
+}
+
 /** Creates and deletes tasks, answers delegation requests, and reads plans. */
 export function registerTaskHandlers({ mcp, consults, taskNames }: TaskHandlerDeps): void {
   const { delegation, pendingSpawns } = mcp;
@@ -101,15 +113,19 @@ export function registerTaskHandlers({ mcp, consults, taskNames }: TaskHandlerDe
     const mergedHead =
       args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
     const shown = optionalShownWork(args);
-    if (args.taskId) consults.closeTask(args.taskId);
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
     if (authority?.delegationParent || authority?.coordinatorMode) {
       // It started children during the merge; only a close detaches them.
       if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
-      return delegation.closeParent(authority.taskId, args.deleteBranch);
+      return closingConsults(consults, authority.taskId, () =>
+        delegation.closeParent(authority.taskId, args.deleteBranch),
+      );
     }
     // A parent has returned above: closeParent stops its runs, unless closing is refused.
-    if (args.taskId) cancelTaskRuns(verificationRunner, args.taskId);
+    if (args.taskId) {
+      cancelTaskRuns(verificationRunner, args.taskId);
+      consults.cancelForClose(args.taskId);
+    }
     for (const agentId of args.agentIds) pendingSpawns.delete(agentId);
     const result = await deleteTask({
       taskId: args.taskId,
@@ -124,14 +140,17 @@ export function registerTaskHandlers({ mcp, consults, taskNames }: TaskHandlerDe
       shown,
     });
     // A task whose worktree is still there stays, to be closed again.
-    if (args.taskId && !result.kept && !result.removalWarning) delegation.unregister(args.taskId);
+    if (args.taskId && !result.kept && !result.removalWarning) {
+      consults.closeTask(args.taskId);
+      delegation.unregister(args.taskId);
+    }
     return result;
   });
 
   ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
-    // A closed task's consults stop with it, before a parent's worktree is removed.
     const { action, taskId } = request as { action?: unknown; taskId?: unknown };
-    if (action === 'closeParent' && typeof taskId === 'string') consults.closeTask(taskId);
+    if (action === 'closeParent' && typeof taskId === 'string')
+      return closingConsults(consults, taskId, () => delegation.request(request));
     const result = await delegation.request(request);
     if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
     return result;

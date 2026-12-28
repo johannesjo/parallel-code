@@ -36,6 +36,7 @@ import { registerVerificationHandlers } from './register-verification.js';
 import { registerWindowHandlers } from './register-window.js';
 import { createRemoteServerOptions, type RemoteTaskStatus } from './remote-server-options.js';
 import { createRendererBridge } from './renderer-bridge.js';
+import { stopTaskCapture } from './task-screens.js';
 
 /**
  * Registers every IPC handler for the window. Handlers live in `register-*.ts` by subject; this
@@ -54,9 +55,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
   const mcp = createMcpRuntime({
     notify: (channel, payload) => {
       notify(channel, payload);
-      // IPC.DeleteTask stops a task's consults, but the coordinator deletes sub-tasks without it.
+      // IPC.DeleteTask forgets a task's consults, but the coordinator deletes sub-tasks without it.
       if (channel === IPC.MCP_TaskClosed)
         consults.closeTask((payload as { taskId: string }).taskId);
+    },
+    stopBeforeClose: (taskId) => {
+      consults.cancelForClose(taskId);
+      stopTaskCapture(taskId);
     },
     defaultPort: defaultRemotePort,
     serverOptions: () => remoteServerOptions(),
@@ -98,7 +103,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
 
   // --- MCP coordinator (lazy — only loaded when coordinator mode is enabled) ---
   let coordinatorHandlersRegistered = false;
-  const consults = registerConsultHandlers(win, callRenderer);
+  const consults = registerConsultHandlers({
+    win,
+    callRenderer,
+    isTaskClosing: (taskId) => mcp.coordinator()?.isTaskClosing(taskId) ?? false,
+  });
   const remoteServerOptions = createRemoteServerOptions({
     callRenderer,
     mcp,

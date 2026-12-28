@@ -20,12 +20,16 @@ import { linkChatSession } from '../chat/peer-sessions.js';
 import type { AgentChat } from '../chat/types.js';
 import type { AgentChatState } from '../shared/agent-chat-types.js';
 
-const NOTICE = { agentId: 'a1', text: '[Parallel Code] Codex answered your consult c1.' };
+const NOTICE = {
+  agentId: 'a1',
+  text: '[Parallel Code] Codex answered your consult c1.',
+  outlivesSession: false,
+};
 
-function service(): ConsultService {
+function service(notice = NOTICE): ConsultService {
   let pending = true;
   return {
-    pendingNotice: vi.fn(() => (pending ? NOTICE : null)),
+    pendingNotice: vi.fn(() => (pending ? notice : null)),
     setNotice: vi.fn(() => {
       pending = false;
     }),
@@ -110,6 +114,20 @@ describe('deliverConsultNotice', () => {
     expect(s.setNotice).toHaveBeenCalledWith('c-gone', 'dropped');
   });
 
+  it('keeps the notice of a consult cancelled by a close for a restarted agent', async () => {
+    const s = service({ ...NOTICE, outlivesSession: true });
+    vi.mocked(getAgentPromptSnapshot).mockReturnValue(null);
+    await deliverConsultNotice(s, 'c-closed', 0);
+    expect(s.setNotice).not.toHaveBeenCalled();
+
+    readyTerminal();
+    vi.mocked(writeAgentPrompt).mockResolvedValue(true);
+    await deliverConsultNotice(s, 'c-closed', 1_000);
+    await deliverConsultNotice(s, 'c-closed', 2_000);
+    await deliverConsultNotice(s, 'c-closed', 2_500);
+    expect(s.setNotice).toHaveBeenCalledWith('c-closed', 'delivered');
+  });
+
   it('marks a write that threw as failed and never retries it', async () => {
     const s = service();
     readyTerminal();
@@ -149,6 +167,19 @@ describe('deliverConsultNotice', () => {
       // It never needed a terminal, so it was neither typed nor dropped.
       expect(getAgentPromptSnapshot).not.toHaveBeenCalled();
       expect(writeAgentPrompt).not.toHaveBeenCalled();
+    });
+
+    it('tells the restarted chat of a cancel by a close, which ended the asking session', async () => {
+      const s = service({ ...NOTICE, outlivesSession: true });
+      const c = chat('closed');
+      unlinks.splice(0).forEach((unlink) => unlink());
+      await deliverConsultNotice(s, 'c-chat-closed', 0);
+      expect(s.setNotice).not.toHaveBeenCalled();
+
+      c.state.status = 'ready';
+      await deliverConsultNotice(s, 'c-chat-closed', 500);
+      expect(c.send).toHaveBeenCalledWith(NOTICE.text);
+      expect(s.setNotice).toHaveBeenCalledWith('c-chat-closed', 'delivered');
     });
 
     it('waits while the chat asks the user something', async () => {

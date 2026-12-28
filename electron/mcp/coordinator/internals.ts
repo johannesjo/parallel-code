@@ -40,6 +40,7 @@ export interface CoordinatorInternals {
   interruptedAt: Map<string, number>;
   pendingCreateCounts: Map<string, number>;
   notify: Notify | null;
+  stopBeforeClose?: (taskId: string) => void;
   projectRoot: string | null;
   projectId: string | null;
   defaultCoordinatorTaskId: string | null;

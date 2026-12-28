@@ -148,8 +148,10 @@ describe.skipIf(process.platform === 'win32')("a run without the user's MCP serv
   const write = (name: string, text = '') => fs.writeFileSync(path.join(home, name), text);
   const lists = (servers: unknown) => write('list', JSON.stringify(servers));
   const calls = () => fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n');
-  const flags = (codex = 'codex') =>
-    codexWithoutMcpServers(path.join(home, codex), project, { ...process.env, CODEX_HOME: home });
+  const flags = (codex = 'codex', signal?: AbortSignal) => {
+    const env = { ...process.env, CODEX_HOME: home };
+    return codexWithoutMcpServers(path.join(home, codex), { cwd: project, env, signal });
+  };
 
   beforeEach(() => {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'codex-mcp-')));
@@ -250,6 +252,19 @@ describe.skipIf(process.platform === 'win32')("a run without the user's MCP serv
     await expect(flags()).rejects.toThrow(new Error(`${REFUSED}Codex did not answer in time`));
     vi.restoreAllMocks();
     await expect(flags('missing')).rejects.toThrow(`${REFUSED}spawn ${home}/missing ENOENT`);
+  });
+
+  it('stops asking, and does not ask again, once the run is cancelled', async () => {
+    write('silent');
+    const run = new AbortController();
+    const asked = flags('codex', run.signal);
+    await vi.waitFor(() => expect(calls()).toHaveLength(1));
+    run.abort();
+    const cancelledAt = Date.now();
+    await expect(asked).rejects.toThrow(REFUSED);
+    // The stand-in would answer nothing for 5 s.
+    expect(Date.now() - cancelledAt).toBeLessThan(2_000);
+    expect(calls()).toHaveLength(1);
   });
 });
 

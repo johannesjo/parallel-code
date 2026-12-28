@@ -67,7 +67,14 @@ export function consultContext(taskId: string, agent: ConsultAgent): ConsultCont
 // Why the notice must wait in the renderer, or null. Main checks the terminal itself.
 function noticeBlocker(consult: ConsultView): string | null {
   const task = store.tasks[consult.taskId];
-  if (!task || !store.agents[consult.callerAgentId]) return null;
+  const caller = store.agents[consult.callerAgentId];
+  // A close stops the agent too: it is told once the task stays and it runs again. A chat asks
+  // under a session that is no agent here; main finds out whether it runs.
+  if (consult.cancelledBy === 'close') {
+    if (task?.closingStatus && task.closingStatus !== 'error') return 'The task is closing.';
+    if (caller && caller.status !== 'running') return 'The agent is not running.';
+  }
+  if (!task || !caller) return null;
   return composerInputBlocker(task, task.agentIds[0] === consult.callerAgentId);
 }
 

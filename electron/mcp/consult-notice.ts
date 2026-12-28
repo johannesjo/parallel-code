@@ -1,6 +1,6 @@
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
 import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
-import { chatAcceptsPrompt, chatForSession } from '../chat/peer-sessions.js';
+import { agentChatOfSession, chatAcceptsPrompt, chatForSession } from '../chat/peer-sessions.js';
 import type { AgentChat } from '../chat/types.js';
 import { warn as logWarn } from '../log.js';
 import type { ConsultService } from './consult.js';
@@ -34,12 +34,13 @@ export async function deliverConsultNotice(
     return;
   }
   if (delivering.has(notice.agentId)) return;
-  const chat = chatForSession(notice.agentId);
+  const findChat = notice.outlivesSession ? agentChatOfSession : chatForSession;
+  const chat = findChat(notice.agentId);
   if (chat) return deliverToChat(service, consultId, chat, notice);
   const snapshot = getAgentPromptSnapshot(notice.agentId);
   if (!snapshot) {
     // The renderer saw the session alive, so no terminal here means it ended.
-    service.setNotice(consultId, 'dropped');
+    if (!notice.outlivesSession) service.setNotice(consultId, 'dropped');
     readySince.delete(consultId);
     return;
   }

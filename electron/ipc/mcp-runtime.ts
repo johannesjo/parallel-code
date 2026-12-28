@@ -37,6 +37,9 @@ export interface McpRuntimeOptions {
   rememberedDevicesPath: () => string;
   /** Phone access turned on or off (the remote server running at the user's request). */
   onPhoneAccessChange: (enabled: boolean) => void;
+  /** Stops a sub-task's consults and screenshot capture before the coordinator deletes the
+   *  worktree they run in. */
+  stopBeforeClose: (taskId: string) => void;
   /** Runs once, when the coordinator first loads; its IPC handlers are registered here. */
   onCoordinatorLoaded: () => void;
   /** The renderer owns top-level task creation, so independent tasks are created there. */
@@ -215,6 +218,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       coordinator = loaded;
       loaded.setOrchestrationEnabled(delegation.isOrchestrationEnabled());
       loaded.setNotify(notify);
+      loaded.setStopBeforeClose(opts.stopBeforeClose);
       loaded.setSessionMcpProvider((task) => {
         const server = transport.current();
         if (!delegation.getTask(task.coordinatorTaskId) || !server) return undefined;

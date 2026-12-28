@@ -11,6 +11,10 @@ export type ConsultState = 'running' | 'answered' | 'failed' | 'cancelled';
  */
 export type ConsultNotice = 'none' | 'pending' | 'delivered' | 'dropped' | 'failed';
 
+/** Who ended a consult early; `close` is a close of its task, which can still end with the
+ *  task kept. */
+export type ConsultCanceller = 'agent' | 'user' | 'close';
+
 export interface ConsultView {
   id: string;
   taskId: string;
@@ -22,6 +26,7 @@ export interface ConsultView {
   endedAt?: number;
   answer?: string;
   error?: string;
+  cancelledBy?: ConsultCanceller;
   notice: ConsultNotice;
 }
 
@@ -45,11 +50,13 @@ export const CONSULT_AGENT_LABELS: Record<ConsultAgent, string> = {
  * the agent only as a consult_result value, never as typed text.
  */
 export function consultNoticeText(
-  consult: Pick<ConsultView, 'id' | 'agent' | 'state' | 'error'>,
+  consult: Pick<ConsultView, 'id' | 'agent' | 'state' | 'error' | 'cancelledBy'>,
 ): string {
   const agent = CONSULT_AGENT_LABELS[consult.agent];
   if (consult.state === 'answered')
     return `[Parallel Code] ${agent} answered your consult ${consult.id}. Read the answer with consult_result.`;
+  if (consult.cancelledBy === 'close')
+    return `[Parallel Code] Your consult ${consult.id} with ${agent} was cancelled because the task was being closed.`;
   if (consult.state === 'cancelled')
     return `[Parallel Code] The user cancelled your consult ${consult.id} with ${agent}.`;
   // CLI stderr is typed into a terminal: escape sequences could end the paste early.

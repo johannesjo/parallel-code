@@ -71,11 +71,12 @@ function clearTaskControlState(c: CoordinatorInternals, taskId: string): void {
   c.controlMap.delete(taskId);
 }
 
-/** Stops the task's check runs, card requests and agents, runs the project's teardown
- *  script, then deletes the worktree and branch. After a `merge` it fails with an
- *  UnmergedWorkError when they hold work that is not in it. Resolves to what to
- *  tell the renderer with MCP_TaskClosed. */
+/** Stops the task's check runs, model requests, consults, screenshot capture and agents, runs
+ *  the project's teardown script, then deletes the worktree and branch. After a `merge` it
+ *  fails with an UnmergedWorkError when they hold work that is not in it. Resolves to what
+ *  to tell the renderer with MCP_TaskClosed. */
 async function killAgentsAndDeleteWorktree(
+  c: CoordinatorInternals,
   task: CoordinatedTask,
   merge?: ChildMerge,
 ): Promise<{
@@ -86,6 +87,7 @@ async function killAgentsAndDeleteWorktree(
   // worktree, which a run would keep changing. None starts while `closingTaskIds` holds the
   // task; after that they can be started again.
   cancelTaskRuns(verificationRunner, task.id);
+  c.stopBeforeClose?.(task.id);
   // Kill the agent. For Docker sub-tasks, killAgent also calls docker stop on the
   // sub-task's own container (via stopDockerContainer in pty.ts), which cleanly
   // terminates the entire container rather than just the PTY client process.
@@ -141,7 +143,7 @@ export async function cleanupLandedTaskResources(
 
     clearAgentOutputState(c, task);
 
-    const closed = await killAgentsAndDeleteWorktree(task, merge).catch((err: unknown) => {
+    const closed = await killAgentsAndDeleteWorktree(c, task, merge).catch((err: unknown) => {
       if (err instanceof UnmergedWorkError) keepStoppedChild(c, task);
       throw err;
     });
@@ -225,7 +227,7 @@ async function cleanupTaskOnce(
   // can retry. Do NOT emit MCP_TaskClosed — the task still exists on disk.
   let closed: Awaited<ReturnType<typeof killAgentsAndDeleteWorktree>>;
   try {
-    closed = await killAgentsAndDeleteWorktree(task, merge);
+    closed = await killAgentsAndDeleteWorktree(c, task, merge);
   } catch (err) {
     console.warn('Failed to delete coordinated task worktree:', err);
     c.prompts.clearPromptDeliveryState(taskId);

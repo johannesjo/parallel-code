@@ -53,8 +53,9 @@ export function registerAskCodeHandlers(win: BrowserWindow, notify: Notify, mcp:
     assertOptionalString(args.envFile, 'envFile');
     assertOptionalString(args.projectId, 'projectId');
     assertOptionalString(args.taskId, 'taskId');
-    // A card asks on its own once the task's agents stop, and closing the task stops them.
-    if (args.purpose === 'card' && args.taskId && mcp.coordinator()?.isTaskClosing(args.taskId))
+    // Its CLI would run in the worktree that is being deleted. A card even asks on its own once
+    // the task's agents stop, and closing the task stops them.
+    if (args.taskId && mcp.coordinator()?.isTaskClosing(args.taskId))
       throw new Error(CLOSING_RUN_MESSAGE);
     askAboutCode(win, {
       purpose: args.purpose,
@@ -82,6 +83,7 @@ export function registerAskCodeHandlers(win: BrowserWindow, notify: Notify, mcp:
     assertOptionalString(args.baseBranch, 'baseBranch');
     assertOptionalString(args.envFile, 'envFile');
     assertOptionalString(args.projectId, 'projectId');
+    if (mcp.coordinator()?.isTaskClosing(args.taskId)) throw new Error(CLOSING_RUN_MESSAGE);
     return captureTaskScreens({
       taskId: args.taskId,
       worktreePath: args.worktreePath,

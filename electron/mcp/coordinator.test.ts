@@ -12,6 +12,7 @@ import type { CreateTaskOptions } from './coordinator/task-creation.js';
 import { handleMCPToolCall } from './server.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
 import type { DeleteTaskResult } from '../ipc/shared-types.js';
+import { ConsultService } from './consult.js';
 import { ignoredFilesNote } from '../shared/file-list.js';
 import type { MCPClient } from './client.js';
 import {
@@ -2075,6 +2076,25 @@ describe('Coordinator land_self', () => {
     const stoppedRuns = () =>
       [...mockVerifyCancel.mock.calls, ...mockVerifyCancelPrefix.mock.calls].map(([key]) => key);
 
+    const asking = { taskId: 'task-1', agentId: 'agent-1' };
+    const question = { agent: 'codex', question: 'Is the plan sound?', requestId: 'first' };
+
+    /** Task-1 with a running consult, whose id `stopped` gets once its CLI is stopped. */
+    async function runningConsult() {
+      const stopped: string[] = [];
+      const consults = new ConsultService({
+        run: () => {},
+        cancel: (id) => stopped.push(id),
+        resolve: async () => ({ cwd: '/work/tree' }),
+        isTaskClosing: (taskId) => coordinator.isTaskClosing(taskId),
+        changed: () => {},
+        newId: () => 'consult-1',
+      });
+      coordinator.setStopBeforeClose((taskId) => consults.cancelForClose(taskId));
+      await consults.start(asking, question);
+      return { stopped, consults };
+    }
+
     /** Has the deletion end as `result`; returns the runs that were stopped when it began. */
     async function stoppedBeforeDeletion(result: DeleteTaskResult = {}): Promise<unknown[]> {
       const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
@@ -2146,6 +2166,43 @@ describe('Coordinator land_self', () => {
       );
 
       expect(stopped).toEqual(expect.arrayContaining(allRuns));
+    });
+
+    it.each([
+      ['close_task', () => coordinator.closeTask('task-1')],
+      ['land_self', () => coordinator.landSelf('task-1', { verification })],
+      ['merge_task', () => coordinator.mergeTask('task-1', { cleanup: true })],
+    ])('%s stops a running consult before the worktree goes', async (tool, run) => {
+      if (tool === 'merge_task') await coordinator.signalDone('task-1');
+      const { stopped, consults } = await runningConsult();
+      const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+      let atDeletion: string[] = [];
+      vi.mocked(mockDeleteTask).mockImplementationOnce(async () => {
+        atDeletion = [...stopped];
+        await expect(consults.start(asking, { ...question, requestId: 'late' })).rejects.toThrow(
+          'Not started: the task is being closed.',
+        );
+        return {};
+      });
+
+      await run();
+
+      expect(atDeletion).toEqual(['consult-1']);
+    });
+
+    it('tells the agent of a consult that it stopped when the removal then fails', async () => {
+      const { stopped, consults } = await runningConsult();
+      await stoppedBeforeDeletion({ removalWarning: 'The folder is in use.' });
+
+      await expect(coordinator.closeTask('task-1')).rejects.toThrow('The folder is in use.');
+
+      expect(coordinator.getTask('task-1')).toBeDefined();
+      expect(stopped).toEqual(['consult-1']);
+      expect(consults.result('task-1', 'consult-1')).toMatchObject({ state: 'cancelled' });
+      expect(consults.pendingNotice('consult-1')).toMatchObject({
+        agentId: asking.agentId,
+        text: expect.stringContaining('was cancelled because the task was being closed'),
+      });
     });
 
     it('leaves them alone when the merge already finds more work', async () => {
