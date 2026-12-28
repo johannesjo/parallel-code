@@ -45,11 +45,16 @@ import {
   AgentInputBusyError,
   AgentInputWaitingError,
   AgentPromptPastedError,
-  clearStagedNotification,
   holdInterruptedPromptPaste,
-  setStagedNotificationUserEdited,
   setTaskTerminalInputPendingFromQuestion,
 } from '../store/tasks';
+import {
+  childUpdateSentAs,
+  clearStagedNotification,
+  sentChildUpdate,
+  setStagedNotificationUserEdited,
+  settleChildUpdate,
+} from '../store/child-updates';
 import { taskUsesAgentChat } from '../store/agent-chat';
 import { rememberFromPrompt } from '../store/memory';
 import { isLandedTaskState } from '../store/landing';
@@ -67,10 +72,24 @@ import {
   isStartupBlockingAutoSend,
   shouldAbortInitialPromptAfterTimeout,
 } from './prompt-autosend-readiness';
+import {
+  QUIESCENCE_POLL_MS,
+  QUIESCENCE_THRESHOLD_MS,
+  AUTOSEND_MIN_WAIT_MS,
+  PROMPT_RECHECK_DELAY_MS,
+  PROMPT_STABILITY_CHECKS,
+  STABILITY_MAX_FAILURES,
+  AUTOSEND_MAX_WAIT_MS,
+  PROMPT_VERIFY_TIMEOUT_MS,
+  PROMPT_VERIFY_POLL_MS,
+  AUTO_SEND_MAX_RETRIES,
+  PROMPT_MARKER_SCAN_CHARS,
+  PROMPT_ECHO_HANDOFF_SUPPRESS_MS,
+} from './prompt-autosend-timing';
 import { hasUserPromptDraftText } from './prompt-draft';
 import { pollUntilPromptAppearsInOutput } from './prompt-verify';
 import { isAgentSuspended } from '../store/agent-suspend';
-import type { StagedNotification } from '../store/types';
+import type { StagedNotification } from '../store/child-update-types';
 import { debug, errMessage, warn as logWarn } from '../lib/log';
 import { NOTIFICATION_ERROR_MS } from '../store/notification';
 import { theme } from '../lib/theme';
@@ -98,38 +117,6 @@ interface PromptInputProps {
   ref?: (el: HTMLTextAreaElement) => void;
   handle?: (h: PromptInputHandle) => void;
 }
-
-// Quiescence: how often to snapshot and how long output must be stable.
-const QUIESCENCE_POLL_MS = 500;
-const QUIESCENCE_THRESHOLD_MS = 1_500;
-// Never auto-send before this (agent still booting).
-const AUTOSEND_MIN_WAIT_MS = 500;
-// After detecting the agent's prompt (❯/›), wait this long and re-verify
-// it's still visible before sending.  Catches transient prompt renders
-// during initialization (e.g. Claude Code renders ❯ before fully loading).
-const PROMPT_RECHECK_DELAY_MS = 1_500;
-// How many consecutive stability checks must pass before auto-sending.
-// Each check verifies ❯ is present AND output hasn't changed since the
-// previous check.  Multiple checks catch agents that render ❯ early and
-// then silently load (no PTY output) — a single check can't distinguish
-// "silently loading" from "truly idle at prompt".
-const PROMPT_STABILITY_CHECKS = 2;
-// How many consecutive stability-check failures (prompt visible but still changing)
-// before we relax the isStable requirement and send anyway.
-const STABILITY_MAX_FAILURES = 3;
-// Give up after this.
-const AUTOSEND_MAX_WAIT_MS = 45_000;
-// After sending, how long to poll terminal output to confirm the prompt appeared.
-const PROMPT_VERIFY_TIMEOUT_MS = 5_000;
-const PROMPT_VERIFY_POLL_MS = 250;
-// How many times to restart the auto-send loop when the prompt echo is not
-// confirmed.  Each retry re-runs the full stability-check cycle, so 2 retries
-// means 3 total attempts.
-const AUTO_SEND_MAX_RETRIES = 2;
-const PROMPT_MARKER_SCAN_CHARS = 500;
-// 5s covers the typical round-trip from send → pty echo; 40 chars is enough to
-// uniquely identify the prompt without risking a false match on short snippets.
-const PROMPT_ECHO_HANDOFF_SUPPRESS_MS = 5_000;
 
 /** Automatic sends also check the fresh screen for dialogs that have not been analyzed yet. */
 const isQuestionBlockingAutoSend = (agentId: string, tail: string): boolean =>
@@ -173,6 +160,15 @@ export function PromptInput(props: PromptInputProps) {
     if (interruptedPaste() && !terminalPasteNeedsReview())
       setTaskTerminalInputPending(props.taskId, false);
   });
+  // The store drops the draft itself once the terminal has submitted the same text.
+  createEffect(
+    on(
+      () => store.tasks[props.taskId]?.promptDraft,
+      (draft, previous) => {
+        if (!draft && previous && text() === previous) setTextSignal('');
+      },
+    ),
+  );
   // Incremented when promptAppearedInOutput fails so the auto-send createEffect
   // restarts a fresh attempt rather than treating the prompt as delivered.
   const [autoSendRetry, setAutoSendRetry] = createSignal(0);
@@ -563,11 +559,7 @@ export function PromptInput(props: PromptInputProps) {
     const controller = new AbortController();
     autoFireAbortController = controller;
     // `staged` is the live store object: staging a newer batch mid-send merges into it.
-    const sent = {
-      batchId: staged.batchId,
-      text: staged.text,
-      notificationIds: [...staged.notificationIds],
-    };
+    const sent = sentChildUpdate(staged);
     const isSent = (id: string) => sent.notificationIds.includes(id);
     /** The staged batch, if it is this one or a newer one that repeats its updates. */
     const repeatingBatch = () =>
@@ -605,7 +597,8 @@ export function PromptInput(props: PromptInputProps) {
         }
         if (e instanceof AgentPromptPastedError) {
           const stagedText = repeatingBatch() && !text() ? sent.text : undefined;
-          if (!holdInterruptedPromptPaste(taskId, agentId, generation, { stagedText })) return;
+          const recovery = { stagedText, childUpdate: sent };
+          if (!holdInterruptedPromptPaste(taskId, agentId, generation, recovery)) return;
           if (stagedText) setTextSignal(store.tasks[taskId]?.promptDraft ?? '');
           if (!controller.signal.aborted)
             showNotification(
@@ -937,6 +930,9 @@ export function PromptInput(props: PromptInputProps) {
     if (mode === 'manual') markTaskUserActivity(props.taskId);
     const initialPromptSnapshot = props.initialPrompt?.trim();
     const sendGeneration = launchGeneration();
+    // Read now: a newer batch staged while this one is typed merges into the same object.
+    const stagedUpdate = props.autoSendChildUpdates ? props.stagedNotification : undefined;
+    const childUpdate = childUpdateSentAs(taskId, val, stagedUpdate);
 
     setSending(true);
     try {
@@ -962,12 +958,6 @@ export function PromptInput(props: PromptInputProps) {
       });
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
-      const stagedBefore = props.autoSendChildUpdates ? props.stagedNotification : undefined;
-      // Read now: a newer batch staged while this one is typed merges into the same object.
-      const sentBatchId =
-        stagedBefore && !stagedBefore.userEdited && val === stagedBefore.text
-          ? stagedBefore.batchId
-          : undefined;
       await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
       // Only what the user sends by hand: "remember that…" also saves a note.
       if (mode === 'manual') void rememberFromPrompt(taskId, val);
@@ -1030,10 +1020,9 @@ export function PromptInput(props: PromptInputProps) {
       if (shouldAckInitialPrompt) {
         invoke(IPC.MCP_CoordinatedTaskPromptDelivered, { taskId: props.taskId }).catch(() => {});
       }
-      // If the user manually sent the staged notification text exactly, ack it
       const staged = props.autoSendChildUpdates ? props.stagedNotification : undefined;
-      if (sentBatchId) {
-        ackSentBatch(taskId, sentBatchId).catch(() => {});
+      if (childUpdate) {
+        settleChildUpdate(taskId, childUpdate);
       } else if (staged && staged.notificationIds.length > 0) {
         // User sent their own message while a coordinator notification was pending.
         // Clear locally so stale staged text can't re-fire on the next autofire tick,
@@ -1074,6 +1063,7 @@ export function PromptInput(props: PromptInputProps) {
         if (
           !holdInterruptedPromptPaste(taskId, agentId, sendGeneration, {
             initialText: initialPromptSnapshot === val ? val : undefined,
+            childUpdate,
           })
         )
           return;

@@ -13,6 +13,7 @@ import type { Task } from '../store/types';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
   sendPrompt: vi.fn(async () => undefined),
+  settleChildUpdate: vi.fn(),
   saveState: vi.fn(),
   chatProps: undefined as ChatProps | undefined,
   openFileInEditor: vi.fn(async () => {}),
@@ -57,6 +58,7 @@ vi.mock('../store/tasks', () => ({
   setTaskPromptDraftActive: (taskId: string, active: boolean) =>
     setStore('tasks', taskId, 'promptDraftActive', active),
 }));
+vi.mock('../store/child-updates', () => ({ settleChildUpdate: mocks.settleChildUpdate }));
 vi.mock('../store/focus', () => ({ registerAction: vi.fn(), unregisterAction: vi.fn() }));
 vi.mock('../store/focused-panel', () => ({
   registerFocusFn: mocks.registerFocusFn,
@@ -322,6 +324,23 @@ describe('Codex chat view', () => {
       command: 'pwd',
     });
     expect(mocks.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it('settles a child update left over from the terminal only when it is sent unchanged', async () => {
+    const update = { batchId: 'batch', notificationIds: ['child'], text: 'Child finished\n' };
+    setStore('tasks', 'task-1', 'pastedChildUpdate', update);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() => expect(mocks.chatProps).toBeDefined());
+
+    await mocks.chatProps?.onSend('Child finished, look at it', []);
+    expect(mocks.settleChildUpdate).not.toHaveBeenCalled();
+
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('Chat closed'));
+    await expect(mocks.chatProps?.onSend('Child finished', [])).rejects.toThrow('Chat closed');
+    expect(mocks.settleChildUpdate).not.toHaveBeenCalled();
+
+    await mocks.chatProps?.onSend('Child finished', []);
+    expect(mocks.settleChildUpdate.mock.calls).toEqual([['task-1', update]]);
   });
 
   it('sends a queued first prompt once the chat has started', async () => {

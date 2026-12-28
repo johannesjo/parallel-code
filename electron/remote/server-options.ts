@@ -120,6 +120,8 @@ export interface StartRemoteServerOptions {
     exitCode: number | null;
     lastLine: string;
   };
+  /** Hears what a client typed into an agent's prompt, once it is written there. */
+  onTerminalInput?: (agentId: string, data: string) => void;
   getCoordinator: () => Coordinator | null;
   isOrchestrationEnabled?: () => boolean;
   callSessionTool?: (

@@ -22,7 +22,10 @@ import type { Tokens } from './tokens.js';
 
 export interface PhoneSocketDeps {
   server: Server;
-  opts: Pick<StartRemoteServerOptions, 'chats' | 'sendToProjectChatFromMobile' | 'heartbeatMs'>;
+  opts: Pick<
+    StartRemoteServerOptions,
+    'chats' | 'sendToProjectChatFromMobile' | 'heartbeatMs' | 'onTerminalInput'
+  >;
   phones: PhoneAccess;
   canvasAgents: CanvasAgents;
   tokens: Tokens;
@@ -54,7 +57,7 @@ export function createPhoneSockets(deps: PhoneSocketDeps) {
   });
 
   const streams = createTerminalStreams();
-  const input = createTerminalInput();
+  const input = createTerminalInput(opts.onTerminalInput);
   // Which phone currently sizes each agent's PTY (see ViewSizeCommand).
   const viewSizeOwners = new Map<string, WebSocket>();
   const authenticatedClients = new Set<WebSocket>();

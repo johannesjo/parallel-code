@@ -32,6 +32,7 @@ import {
   clearPrefillPrompt,
   clearInitialPrompt,
 } from '../store/tasks';
+import { settleChildUpdate } from '../store/child-updates';
 import { registerAction, unregisterAction } from '../store/focus';
 import { createFocusWhenReady } from '../lib/focus-when-ready';
 import { registerFocusFn, unregisterFocusFn, setTaskFocusedPanel } from '../store/focused-panel';
@@ -540,6 +541,9 @@ export function AgentChatView(props: {
     onSubmit: () => setActionError(''),
     onSend: async (text, images) => {
       await sendPrompt(props.task.id, props.agentId, text, { images });
+      // Left unsent in the terminal, this child update moved here as the composer's draft.
+      const update = props.task.pastedChildUpdate;
+      if (update && update.text.trim() === text.trim()) settleChildUpdate(props.task.id, update);
       // A delivered prompt proves the chat is connected, as after a failed first prompt.
       setConnectError('');
       if (props.task.initialPrompt) clearInitialPrompt(props.task.id);

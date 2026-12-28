@@ -104,7 +104,7 @@ export class CoordinatorNotifications {
       return;
     }
 
-    const batchId = randomUUID();
+    const batchId = this.unchangedBatchId(coordinator) ?? randomUUID();
     const notificationIds = pending.map((n) => n.id);
     coordinator.stagedBatches.set(batchId, [...pending]);
     if (coordinator.stagedBatches.size > MAX_BATCHES) {
@@ -147,6 +147,17 @@ export class CoordinatorNotifications {
         this.stageBatch(coordinator);
       }
     }, COORDINATOR_RESTAMP_DELAY_MS);
+  }
+
+  /**
+   * The newest batch, if it told exactly what is pending. Staging that again under a
+   * new id every few minutes would push out an older batch still unsent in a terminal.
+   */
+  private unchangedBatchId(coordinator: CoordinatorState): string | undefined {
+    const [batchId, told] = [...coordinator.stagedBatches].pop() ?? [];
+    const pending = coordinator.pendingNotifications;
+    const unchanged = told?.length === pending.length && told.every((n, i) => n === pending[i]);
+    return unchanged ? batchId : undefined;
   }
 
   queueLandedNotification(task: CoordinatedTask): void {

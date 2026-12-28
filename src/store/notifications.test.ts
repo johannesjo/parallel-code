@@ -106,11 +106,8 @@ vi.stubGlobal('window', {
   },
 });
 
-import {
-  initMCPListeners,
-  clearStagedNotification,
-  setStagedNotificationUserEdited,
-} from './tasks';
+import { initMCPListeners } from './tasks';
+import { clearStagedNotification, setStagedNotificationUserEdited } from './child-updates';
 
 // Register IPC handlers once. The captured stageHandler closes over the store
 // proxy, which always reads from the current mockTasks variable.

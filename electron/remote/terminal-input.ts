@@ -1,12 +1,21 @@
 import type { InputCommand } from './protocol.js';
+import type { StartRemoteServerOptions } from './server-options.js';
+import { getAgentActivityEvidence } from '../agent-hooks/observations.js';
 import { writeToAgent } from '../ipc/pty.js';
 
 /** Give the TUI a read of its own for a prefix keystroke before the paste lands. */
 const PREFIX_KEY_DELAY_MS = 50;
 
 /** Types what phones send into the agents' terminals, one message per agent at a time. */
-export function createTerminalInput() {
+export function createTerminalInput(onTerminalInput: StartRemoteServerOptions['onTerminalInput']) {
   const pendingSubmissions = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function write(agentId: string, data: string): void {
+    // Read first: an answer to a dialog has the agent working again once it is written.
+    const inDialog = getAgentActivityEvidence(agentId)?.activity === 'waiting';
+    writeToAgent(agentId, data);
+    if (!inDialog) onTerminalInput?.(agentId, data);
+  }
 
   function send(msg: InputCommand, reply: (ok: boolean, error?: string) => void): void {
     // Only a message has a draft; a key press comes without `submit`.
@@ -21,7 +30,7 @@ export function createTerminalInput() {
     }
     const writeText = () => {
       try {
-        writeToAgent(msg.agentId, msg.data);
+        write(msg.agentId, msg.data);
       } catch {
         unavailable();
         return;
@@ -37,7 +46,7 @@ export function createTerminalInput() {
         setTimeout(() => {
           pendingSubmissions.delete(msg.agentId);
           try {
-            writeToAgent(msg.agentId, String.fromCharCode(13));
+            write(msg.agentId, String.fromCharCode(13));
             reply(true);
           } catch {
             reply(
@@ -53,7 +62,7 @@ export function createTerminalInput() {
       return;
     }
     try {
-      writeToAgent(msg.agentId, msg.prefixKey);
+      write(msg.agentId, msg.prefixKey);
     } catch {
       unavailable();
       return;

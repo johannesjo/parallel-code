@@ -110,6 +110,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
   const remoteServerOptions = createRemoteServerOptions({
     callRenderer,
+    notify,
     mcp,
     consults,
     status,

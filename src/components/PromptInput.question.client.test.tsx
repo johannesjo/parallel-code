@@ -241,7 +241,11 @@ it.each(['permission', 'cancellation', 'user edit'])(
     });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(store.tasks[taskId].stagedNotification?.userEdited).toBe(true);
-    expect(store.tasks[taskId].interruptedPromptPaste).toEqual({ agentId, generation: 0 });
+    // Enter in the terminal would send the whole update, whatever the composer now holds.
+    expect(store.tasks[taskId]).toMatchObject({
+      interruptedPromptPaste: { agentId, generation: 0, sendsChildUpdate: true },
+      pastedChildUpdate: { batchId: 'batch', notificationIds: ['child'], text: 'Child finished' },
+    });
     expect(input.value).toBe(cause === 'user edit' ? 'My edit' : 'Child finished');
     expect(store.tasks[taskId].promptDraft).toBe(input.value);
     expect(store.tasks[taskId].promptInputRevealed).toBe(true);

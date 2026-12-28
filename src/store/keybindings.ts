@@ -42,6 +42,13 @@ export function shortcutHint(bindingId: string): string {
   return binding ? ` (${formatKeyCombo(binding)})` : '';
 }
 
+/** Terminal-layer bindings — filtered from resolved bindings.
+ *  Called in the key handler (hot path); resolveBindings walks the full
+ *  defaults list on each call, which is fine at human typing speed. */
+export function getTerminalBindings(): KeyBinding[] {
+  return resolvedBindings().filter((b) => b.layer === 'terminal');
+}
+
 /**
  * ALL bindings including unbound ones (for the editor UI).
  * Plain function — same reactivity characteristics as resolvedBindings().

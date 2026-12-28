@@ -30,7 +30,7 @@ import {
 } from '../lib/theme';
 import { matchesGlobalShortcut } from '../lib/shortcuts';
 import { isMac } from '../lib/platform';
-import { resolvedBindings } from '../store/keybindings';
+import { getTerminalBindings } from '../store/keybindings';
 import { matchesKeyEvent } from '../lib/keybindings';
 import {
   store,
@@ -43,7 +43,7 @@ import {
 import { getAgentHookStatus } from '../store/agentHookStatus';
 import { markAgentLaunched, setAgentCanvasTools } from '../store/agents';
 import { markAgentBusy } from '../store/taskStatus';
-import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
+import { clearTerminalInputPendingFromQuestion, noteHeldPasteInput } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { isSoloTaskColumn } from '../store/focused-panel';
@@ -234,13 +234,6 @@ const openTerminalHttpLinkWithModifier = createTerminalHttpLinkHandler({
   openExternal: (url) => invoke(IPC.ShellOpenExternal, { url }),
   onOpenError: () => logWarn('terminal.link', 'Failed to open external URL'),
 });
-
-/** Terminal-layer bindings — filtered from resolved bindings.
- *  Called in the key handler (hot path); resolveBindings walks the full
- *  defaults list on each call, which is fine at human typing speed. */
-function getTerminalBindings() {
-  return resolvedBindings().filter((b) => b.layer === 'terminal');
-}
 
 /** Pixels between a clicked link and its menu's corner. */
 const LINK_MENU_OFFSET = 4;
@@ -1191,6 +1184,7 @@ export function TerminalView(props: TerminalViewProps) {
         // while the user still has unsubmitted input in the terminal.
         clearTerminalInputPendingFromQuestion(taskId);
       }
+      noteHeldPasteInput(agentId, data, submitted);
       setTaskTerminalInputPending(taskId, pending);
     }
 

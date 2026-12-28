@@ -94,6 +94,38 @@ export function hasTerminalDraftActivity(data: string): boolean {
   return false;
 }
 
+// Cursor movement (also by word), Shift+Tab, and Enter with or without modifiers.
+const DRAFT_KEEPING_KEY =
+  // eslint-disable-next-line no-control-regex
+  /^\x1b(?:[bf\r]|\[(?:1;\d+)?[CDHF]|O[CDHF]|\[Z|\[13(?:;\d+)?u)$/;
+/** Enter, and Ctrl+A/Ctrl+B/Ctrl+E/Ctrl+F (line start and end, back and forward one character). */
+const DRAFT_KEEPING_CONTROL = new Set(['\r', '\x01', '\x02', '\x05', '\x06']);
+/** After "\" Enter adds a line, and after "@" it picks a file, so neither Enter sends the prompt. */
+const ENTER_CHANGING_TEXT = new Set(['\\', '@']);
+
+/**
+ * Whether the next Enter still sends all the text that was in the agent's prompt.
+ * Any key not known to allow that counts as one that may not.
+ */
+export function keepsTerminalDraft(data: string): boolean {
+  let inPaste = false;
+  for (let i = 0; i < data.length; i++) {
+    const ch = data[i];
+    if (ch === '\x1b') {
+      const end = skipEscapeSequence(data, i);
+      const sequence = data.slice(i, end + 1);
+      if (sequence === '\x1b[200~') inPaste = true;
+      else if (sequence === '\x1b[201~') inPaste = false;
+      else if (!isTerminalReport(data, i, end) && !DRAFT_KEEPING_KEY.test(sequence)) return false;
+      i = end;
+    } else if (!inPaste) {
+      const isControl = ch < ' ' || ch === '\x7f';
+      if (isControl ? !DRAFT_KEEPING_CONTROL.has(ch) : ENTER_CHANGING_TEXT.has(ch)) return false;
+    }
+  }
+  return true;
+}
+
 // Plain Enter in the kitty keyboard protocol, unmodified or with modifier 1 (none).
 const KITTY_ENTER = new Set(['\x1b[13u', '\x1b[13;1u']);
 // Keys after which the cursor may sit before the draft's end, or on another of

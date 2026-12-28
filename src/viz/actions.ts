@@ -10,7 +10,7 @@ import { newTaskGitDefaults } from '../store/task-git-defaults';
 import { canFinish, openTaskReview } from '../store/task-review';
 import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { getTaskOpenQuestion, isAgentIdle } from '../store/taskStatus';
-import { createTask, sendPrompt } from '../store/tasks';
+import { createTask, noteHeldPasteInput, sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { openVizSidePanel, toggleVisualizations } from '../store/visualizations';
 import { openVizAnswer } from './answer-state';
@@ -38,6 +38,7 @@ async function stopAgents(task: Task): Promise<void> {
         return invoke(IPC.AgentChat, { action: 'interrupt', agentId });
       // Claude Code reports no stop for an interrupt; its status is read from the key instead.
       noteAgentTerminalInput(agentId, ESC, () => '');
+      noteHeldPasteInput(agentId, ESC, false);
       return invoke(IPC.WriteToAgent, { agentId, taskId: task.id, data: ESC });
     }),
   );

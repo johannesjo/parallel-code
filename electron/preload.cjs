@@ -318,6 +318,7 @@ const ALLOWED_CHANNELS = new Set([
   'memory_served',
   'memory_change',
   'memory_changed',
+  'remote_terminal_input',
   'mcp_memory_context_request',
   'mcp_created_tasks_request',
   'mcp_task_proposal_request',

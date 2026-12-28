@@ -314,6 +314,7 @@
   "MemoryServed": "memory_served",
   "MemoryChange": "memory_change",
   "MemoryChanged": "memory_changed",
+  "Remote_TerminalInput": "remote_terminal_input",
   "MCP_MemoryContextRequest": "mcp_memory_context_request",
   "MCP_CreatedTasksRequest": "mcp_created_tasks_request",
   "MCP_TaskProposalRequest": "mcp_task_proposal_request",
