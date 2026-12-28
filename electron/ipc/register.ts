@@ -43,17 +43,10 @@ import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv } from './project-env.js';
 import { withAddDirMemory } from './add-dir-launch.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
-import {
-  ensurePlansDirectory,
-  readPlanForWorktree,
-  startPlanWatcher,
-  stopPlanWatcher,
-} from './plans.js';
+import { ensurePlansDirectory, startPlanWatcher } from './plans.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
-import { readCoverageSummary } from './coverage.js';
-import { validateVerifyCommand, verificationRunner } from './verify.js';
-import { cancelTaskRuns } from './card-check.js';
+import { validateVerifyCommand } from './verify.js';
 import type { CardPublishRequest } from '../shared/card-publish.js';
 import { buildScriptInvocation, optionalWorktreeScript } from './worktree-scripts.js';
 import {
@@ -108,50 +101,6 @@ import {
   type ParallelCodeMcpConfig,
 } from '../mcp/agent-args.js';
 import { ANTIGRAVITY_MCP_CONFIG, prepareAntigravityConfigDir } from '../mcp/antigravity-config.js';
-import {
-  checkMergeStatus,
-  checkoutBranch,
-  commitAll,
-  discardUncommitted,
-  getAllFileDiffsFromBranch,
-  getBranchCommitMessages,
-  getBranchCommits,
-  getBranches,
-  getBranchLog,
-  getBranchWorktreePath,
-  getChangedFilesFromBranch,
-  getCommitChangedFiles,
-  getCommitDiffs,
-  getCurrentBranch,
-  getFileDiffFromBranch,
-  getMainBranch,
-  getSymlinkCandidates,
-  getWorktreeStatus,
-  isGitRepo,
-  listImportableWorktrees,
-  mergeBaseIntoTask,
-  mergeTask,
-  pushTask,
-  readDiffSource,
-  rebaseTask,
-  resetBaseToUpstream,
-} from './git.js';
-import { cancelGitOperations } from './git-operations.js';
-import { setKeepCommitTimes } from './commit-times.js';
-import { getMergeImpact } from './git-merge-impact.js';
-import {
-  findNestedRepos,
-  getAllFileDiffsWithNested,
-  getChangedFilesWithNested,
-  getFileDiffWithNested,
-  getUncommittedChangedFilesWithNested,
-  getUncommittedFileDiffsWithNested,
-} from './nested-repos.js';
-import { findNestedWork } from './nested-work.js';
-import { getExtraFolderChanges } from './extra-folder-changes.js';
-import { createPrTask, createTask, deleteTask } from './tasks.js';
-import { taskStartPoint } from './git-start-point.js';
-import { settleWorktreeIntents } from './worktree-intents.js';
 import { windowNotifier } from './window-notifier.js';
 import { createMcpRuntime } from './mcp-runtime.js';
 import {
@@ -160,25 +109,15 @@ import {
   hostMcpServerPath,
 } from './mcp-paths.js';
 import { listAgents } from './agents.js';
-import {
-  deleteCustomThemeFile,
-  loadAppState,
-  loadCustomThemeFiles,
-  saveAppState,
-  saveCustomThemeFile,
-} from './persistence.js';
-import { loadKeybindings, saveKeybindings } from './keybindings.js';
 import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
 import { isAskCodeEffort, isChatModelId } from '../shared/ask-code-models.js';
 import path from 'path';
 import {
-  assertBoolean,
   assertInt,
   assertOptionalBoolean,
   assertOptionalString,
   assertString,
   assertStringArray,
-  expandHome,
   validatePath,
 } from './validate.js';
 import { registerDocumentHandlers } from '../documents/register.js';
@@ -190,33 +129,23 @@ import { registerVoiceHandlers } from '../voice/register.js';
 import { setKeepAwakePhoneAccess } from '../keep-awake/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
-import { listSessionsForCwd } from '../sessions/scan.js';
 import { validateBranchName, validateUUID } from '../mcp/validation.js';
 import { errMessage, warn as logWarn } from '../log.js';
 import { detectStaleDockerMCPUrl, getMCPRemoteServerUrl } from '../mcp/config.js';
 import { readTailscaleState } from '../remote/tailscale-status.js';
-import {
-  absolutePathArg,
-  branchNameArg,
-  fullCommitArg,
-  type IpcArgs,
-  optionalBaseBranch,
-  optionalShownWork,
-  optionalWorktreePath,
-  projectRootArg,
-  validateRelativePath,
-  worktreePathArg,
-} from './ipc-args.js';
 import { registerAskCodeHandlers } from './register-ask-code.js';
 import { registerDialogHandlers } from './register-dialogs.js';
 import { registerDockerHandlers } from './register-docker.js';
 import { registerFileHandlers } from './register-files.js';
+import { registerGitHandlers } from './register-git.js';
 import { registerNotificationHandlers } from './register-notifications.js';
+import { registerPersistenceHandlers } from './register-persistence.js';
 import { registerPrCheckHandlers } from './register-pr-checks.js';
 import { registerProjectSettingsHandlers } from './register-project-settings.js';
 import { registerReasoningHandlers } from './register-reasoning.js';
 import { registerShellHandlers } from './register-shell.js';
 import { registerSystemHandlers } from './register-system.js';
+import { registerTaskHandlers } from './register-tasks.js';
 import { registerVerificationHandlers } from './register-verification.js';
 import { registerWindowHandlers } from './register-window.js';
 
@@ -353,15 +282,6 @@ export function validateStartMCPServerArgs(args: Record<string, unknown>): void 
       throw new Error('dockerImage must not be blank');
     }
   }
-}
-
-/** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
-const MAX_MERGE_IMPACT_CANDIDATES = 30;
-
-/** Reject commit hashes that are not valid hex strings. */
-function validateCommitHash(hash: unknown, label: string): void {
-  if (typeof hash !== 'string') throw new Error(`${label} must be a string`);
-  if (!/^[0-9a-f]{4,40}$/i.test(hash)) throw new Error(`${label} must be a valid hex commit hash`);
 }
 
 export function registerAllHandlers(win: BrowserWindow): void {
@@ -646,14 +566,6 @@ If you allow it, this agent session can start more tasks in that project until t
   let coordinatorHandlersRegistered = false;
   let lastMcpConfigPath: string | null = null;
   const consults = registerConsultHandlers(win, callRenderer);
-  ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
-    // A closed task's consults stop with it, before a parent's worktree is removed.
-    const { action, taskId } = request as { action?: unknown; taskId?: unknown };
-    if (action === 'closeParent' && typeof taskId === 'string') consults.closeTask(taskId);
-    const result = await delegation.request(request);
-    if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
-    return result;
-  });
 
   // --- PTY commands ---
   ipcMain.handle(IPC.SpawnAgent, async (_e, args) => {
@@ -955,413 +867,11 @@ If you allow it, this agent session can start more tasks in that project until t
   registerDockerHandlers(notify);
   registerVerificationHandlers(win);
 
-  // --- Task commands ---
-  ipcMain.handle(IPC.CreateTask, async (_e, args) => {
-    assertString(args.name, 'name');
-    validatePath(args.projectRoot, 'projectRoot');
-    assertStringArray(args.symlinkDirs, 'symlinkDirs');
-    if (args.copyDirs !== undefined) assertStringArray(args.copyDirs, 'copyDirs');
-    assertOptionalString(args.branchPrefix, 'branchPrefix');
-    assertOptionalString(args.baseBranch, 'baseBranch');
-    assertOptionalBoolean(args.startFromLocalBase, 'startFromLocalBase');
-    const baseBranch = args.baseBranch || undefined;
-    if (baseBranch) validateBranchName(baseBranch, 'baseBranch');
-    const startPoint = await taskStartPoint(
-      args.projectRoot,
-      baseBranch,
-      args.startFromLocalBase === true,
-    );
-    const result = createTask(
-      args.name,
-      args.projectRoot,
-      args.symlinkDirs,
-      args.branchPrefix ?? 'task',
-      baseBranch,
-      startPoint,
-      args.copyDirs ?? [],
-    );
-    result
-      .then((r: { id: string }) => taskNames.set(r.id, args.name))
-      .catch((err: unknown) => {
-        logWarn('tasks', 'createTask resolution failed', { err: errMessage(err) });
-      });
-    return result;
-  });
-  ipcMain.handle(IPC.CreatePrTask, (_e, args) => {
-    assertString(args.name, 'name');
-    validatePath(args.projectRoot, 'projectRoot');
-    assertStringArray(args.symlinkDirs, 'symlinkDirs');
-    if (args.copyDirs !== undefined) assertStringArray(args.copyDirs, 'copyDirs');
-    assertOptionalString(args.branchPrefix, 'branchPrefix');
-    if (!Number.isInteger(args.prNumber) || args.prNumber <= 0) {
-      throw new Error('prNumber must be a positive integer');
-    }
-    const result = createPrTask(
-      args.projectRoot,
-      args.prNumber,
-      args.symlinkDirs,
-      args.branchPrefix ?? 'task',
-      args.copyDirs ?? [],
-    );
-    result
-      .then((r: { id: string }) => taskNames.set(r.id, args.name))
-      .catch((err: unknown) => {
-        logWarn('tasks', 'createPrTask resolution failed', { err: errMessage(err) });
-      });
-    return result;
-  });
-  ipcMain.handle(IPC.DeleteTask, async (_e, args) => {
-    assertStringArray(args.agentIds, 'agentIds');
-    validatePath(args.projectRoot, 'projectRoot');
-    validateBranchName(args.branchName, 'branchName');
-    assertBoolean(args.deleteBranch, 'deleteBranch');
-    assertOptionalString(args.taskId, 'taskId');
-    // Validated before anything is killed or removed.
-    const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
-    const mergedHead =
-      args.mergedHead === undefined ? undefined : fullCommitArg(args, 'mergedHead');
-    const shown = optionalShownWork(args);
-    if (args.taskId) consults.closeTask(args.taskId);
-    const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
-    if (authority?.delegationParent || authority?.coordinatorMode) {
-      // It started children during the merge; only a close detaches them.
-      if (mergedHead) return { kept: ['It has sub-tasks. Close it to detach them.'] };
-      return delegation.closeParent(authority.taskId, args.deleteBranch);
-    }
-    // A parent has returned above: closeParent stops its runs, unless closing is refused.
-    if (args.taskId) cancelTaskRuns(verificationRunner, args.taskId);
-    for (const agentId of args.agentIds) pendingSpawns.delete(agentId);
-    const result = await deleteTask({
-      taskId: args.taskId,
-      agentIds: args.agentIds,
-      branchName: args.branchName,
-      deleteBranch: args.deleteBranch,
-      projectRoot: args.projectRoot,
-      worktreePath: optionalWorktreePath(args),
-      teardownScript,
-      teardownEnv: teardownScript ? projectAgentEnv(args.projectId) : undefined,
-      mergedHead,
-      shown,
-    });
-    // A task whose worktree is still there stays, to be closed again.
-    if (args.taskId && !result.kept && !result.removalWarning) delegation.unregister(args.taskId);
-    return result;
-  });
+  registerTaskHandlers({ mcp, consults, taskNames });
 
-  // --- Git commands ---
-  ipcMain.handle(IPC.GetChangedFiles, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return getChangedFilesWithNested(worktreePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetChangedFilesFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    return getChangedFilesFromBranch(projectRoot, branchName, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetAllFileDiffs, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return getAllFileDiffsWithNested(worktreePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetUncommittedChangedFiles, (_e, args) => {
-    return getUncommittedChangedFilesWithNested(worktreePathArg(args), args.forCommit === true);
-  });
-  ipcMain.handle(IPC.GetAllFileDiffsFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    return getAllFileDiffsFromBranch(projectRoot, branchName, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.ReadDiffSource, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    assertString(args.filePath, 'filePath');
-    return readDiffSource(worktreePath, args.filePath);
-  });
-  ipcMain.handle(IPC.GetFileDiff, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    validateRelativePath(args.filePath, 'filePath');
-    return getFileDiffWithNested(worktreePath, args.filePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetFileDiffFromBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    validateRelativePath(args.filePath, 'filePath');
-    return getFileDiffFromBranch(projectRoot, branchName, args.filePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetGitignoredDirs, (_e, args) => {
-    return getSymlinkCandidates(projectRootArg(args));
-  });
-  ipcMain.handle(IPC.ListImportableWorktrees, (_e, args) => {
-    return listImportableWorktrees(projectRootArg(args));
-  });
-  ipcMain.handle(IPC.GetBranchWorktreePath, (_e, args) => {
-    return getBranchWorktreePath(projectRootArg(args), branchNameArg(args));
-  });
-  ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return getWorktreeStatus(
-      worktreePath,
-      optionalBaseBranch(args),
-      args.forTaskClose === true,
-      args.taskBranch ? validateBranchName(args.taskBranch, 'taskBranch') : undefined,
-    );
-  });
-  ipcMain.handle(IPC.CommitAll, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    assertString(args.message, 'message');
-    if (args.shownPaths !== undefined) assertStringArray(args.shownPaths, 'shownPaths');
-    return commitAll(worktreePath, args.message, args.shownPaths);
-  });
-  ipcMain.handle(IPC.DiscardUncommitted, (_e, args) => {
-    return discardUncommitted(worktreePathArg(args));
-  });
-  ipcMain.handle(IPC.CheckMergeStatus, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    const projectRoot = args.projectRoot ? projectRootArg(args) : undefined;
-    return checkMergeStatus(worktreePath, optionalBaseBranch(args), projectRoot);
-  });
-  ipcMain.handle(IPC.GetMergeImpact, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branch = branchNameArg(args);
-    const base = validateBranchName(args.baseBranch, 'baseBranch');
-    assertOptionalBoolean(args.viaPullRequest, 'viaPullRequest');
-    if (!Array.isArray(args.candidates)) throw new Error('candidates must be an array');
-    if (args.candidates.length > MAX_MERGE_IMPACT_CANDIDATES) {
-      throw new Error(`candidates has more than ${MAX_MERGE_IMPACT_CANDIDATES} entries`);
-    }
-    const candidates = (args.candidates as unknown[]).map((raw, i) => {
-      if (!raw || typeof raw !== 'object') throw new Error(`candidates[${i}] must be an object`);
-      const candidate = raw as IpcArgs;
-      assertString(candidate.taskId, `candidates[${i}].taskId`);
-      const worktreePath = optionalWorktreePath(candidate);
-      // One unusual branch name, which git may accept, leaves only that task unchecked.
-      try {
-        const branch = validateBranchName(candidate.branch, `candidates[${i}].branch`);
-        return { taskId: candidate.taskId, branch, worktreePath };
-      } catch {
-        return {
-          taskId: candidate.taskId,
-          branch: '',
-          unusable: 'its branch name could not be used',
-        };
-      }
-    });
-    return getMergeImpact({
-      projectRoot,
-      branch,
-      base,
-      viaPullRequest: args.viaPullRequest === true,
-      candidates,
-    });
-  });
-  ipcMain.handle(IPC.MergeTask, async (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    assertBoolean(args.squash, 'squash');
-    assertOptionalString(args.message, 'message');
-    assertOptionalBoolean(args.cleanup, 'cleanup');
-    assertOptionalBoolean(args.allowDirtyTarget, 'allowDirtyTarget');
-    // Removing the worktree is a request of its own (DeleteTask), sent once the merge
-    // has landed; asked for here, it is refused up front where it could not follow.
-    const cleanup = args.cleanup ?? false;
-    await delegation.assertDirectMergeAllowed(projectRoot, branchName, cleanup);
-    const approved =
-      args.expectedHead === undefined ? undefined : { head: fullCommitArg(args, 'expectedHead') };
-    return mergeTask(
-      projectRoot,
-      branchName,
-      args.squash,
-      args.message ?? null,
-      cleanup,
-      optionalBaseBranch(args),
-      optionalWorktreePath(args),
-      undefined,
-      args.allowDirtyTarget ?? false,
-      { shown: optionalShownWork(args) },
-      {
-        approved,
-        // The merge already happened; failing to tell the parent must not report it as failed.
-        onLanded: (landed) =>
-          delegation
-            .recordDirectMerge(projectRoot, branchName, landed)
-            .catch((err: unknown) => logWarn('mcp', `Could not record merge: ${errMessage(err)}`)),
-      },
-    );
-  });
-  // Also stops an update of the task's branch from its base. False when neither has begun.
-  ipcMain.handle(IPC.CancelMerge, (_e, args) => {
-    return cancelGitOperations(worktreePathArg(args));
-  });
-  ipcMain.handle(IPC.GetBranchLog, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return getBranchLog(worktreePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.GetBranchCommits, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    if (args.withBody === true)
-      return getBranchCommitMessages(worktreePath, optionalBaseBranch(args));
-    const recentFallback =
-      typeof args.recentFallback === 'number' && args.recentFallback > 0
-        ? args.recentFallback
-        : undefined;
-    return getBranchCommits(worktreePath, optionalBaseBranch(args), recentFallback);
-  });
-  ipcMain.handle(IPC.GetCommitChangedFiles, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    validateCommitHash(args.commitHash, 'commitHash');
-    return getCommitChangedFiles(worktreePath, args.commitHash);
-  });
-  ipcMain.handle(IPC.GetCommitDiffs, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    validateCommitHash(args.commitHash, 'commitHash');
-    return getCommitDiffs(worktreePath, args.commitHash);
-  });
-  ipcMain.handle(IPC.GetUncommittedFileDiffs, (_e, args) => {
-    return getUncommittedFileDiffsWithNested(worktreePathArg(args));
-  });
-  ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
-    return findNestedRepos(worktreePathArg(args));
-  });
-  ipcMain.handle(IPC.GetNestedWork, (_e, args) => {
-    return findNestedWork(worktreePathArg(args));
-  });
-  ipcMain.handle(IPC.GetExtraFolderChanges, (_e, args) => {
-    return getExtraFolderChanges(absolutePathArg(args, 'folder'));
-  });
-  ipcMain.handle(IPC.GetCoverageSummary, async (_e, args) => {
-    validatePath(args.repoRoot, 'repoRoot');
-    assertOptionalString(args.reportPath, 'reportPath');
-    const reportPath = args.reportPath?.trim() || undefined;
-    if (reportPath) validateRelativePath(reportPath, 'reportPath');
-    assertOptionalString(args.knownRevision, 'knownRevision');
-    const summary = await readCoverageSummary(args.repoRoot, reportPath);
-    return summary?.revision && summary.revision === args.knownRevision ? 'unchanged' : summary;
-  });
-  ipcMain.handle(IPC.ListSessions, (_e, args) => {
-    validatePath(args.cwd, 'cwd');
-    return listSessionsForCwd(args.cwd);
-  });
-  ipcMain.handle(IPC.PushTask, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    assertString(args.onOutput?.__CHANNEL_ID__, 'channelId');
-    return pushTask(notify, projectRoot, branchName, args.onOutput.__CHANNEL_ID__);
-  });
-  ipcMain.handle(IPC.RebaseTask, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return rebaseTask(worktreePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.MergeBaseIntoTask, (_e, args) => {
-    const worktreePath = worktreePathArg(args);
-    return mergeBaseIntoTask(worktreePath, optionalBaseBranch(args));
-  });
-  ipcMain.handle(IPC.ResetBaseToUpstream, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const baseBranch = validateBranchName(args.baseBranch, 'baseBranch');
-    return resetBaseToUpstream(projectRoot, baseBranch, fullCommitArg(args, 'expectedHead'));
-  });
-  ipcMain.handle(IPC.GetMainBranch, (_e, args) => {
-    return getMainBranch(projectRootArg(args));
-  });
-  ipcMain.handle(IPC.GetCurrentBranch, (_e, args) => {
-    return getCurrentBranch(projectRootArg(args));
-  });
-  ipcMain.handle(IPC.CheckoutBranch, (_e, args) => {
-    const projectRoot = projectRootArg(args);
-    const branchName = branchNameArg(args);
-    return checkoutBranch(projectRoot, branchName);
-  });
-  ipcMain.handle(IPC.CheckIsGitRepo, (_e, args) => {
-    validatePath(args.path, 'path');
-    return isGitRepo(args.path);
-  });
-  ipcMain.handle(IPC.GetBranches, (_e, args) => {
-    return getBranches(projectRootArg(args));
-  });
+  registerGitHandlers(notify, delegation);
 
-  // --- Persistence ---
-  // Extract task names from persisted state so the remote server can
-  // show them (taskNames is only populated on CreateTask otherwise).
-  function syncTaskNamesFromJson(json: string): void {
-    try {
-      const state = JSON.parse(json) as {
-        tasks?: Record<string, { id: string; name: string }>;
-        coordinatorNotificationDelayMs?: unknown;
-        maxIndependentTasksPerCreator?: unknown;
-        keepCommitTimes?: unknown;
-      };
-      if (state.tasks) {
-        for (const t of Object.values(state.tasks)) {
-          if (t.id && t.name) taskNames.set(t.id, t.name);
-        }
-      }
-      const delay = state.coordinatorNotificationDelayMs;
-      if (typeof delay === 'number' && Number.isFinite(delay)) {
-        mcp.coordinator()?.setNotificationDelayMs(delay);
-      }
-      const independentLimit = state.maxIndependentTasksPerCreator;
-      delegation.setMaxIndependentPerCreator(
-        typeof independentLimit === 'number' ? independentLimit : Number.NaN,
-      );
-      setKeepCommitTimes(state.keepCommitTimes === true);
-    } catch (e) {
-      console.warn('Ignoring malformed saved state:', e);
-    }
-  }
-  ipcMain.handle(IPC.SaveAppState, (_e, args) => {
-    assertString(args.json, 'json');
-    const json = delegation.normalizeState(args.json);
-    syncTaskNamesFromJson(json);
-    saveAppState(json);
-    settleWorktreeIntents(json);
-  });
-  ipcMain.handle(IPC.LoadAppState, () => {
-    const json = loadAppState();
-    if (json) syncTaskNamesFromJson(json);
-    return json;
-  });
-  ipcMain.handle(IPC.LoadCustomThemes, () => loadCustomThemeFiles());
-  ipcMain.handle(IPC.SaveCustomTheme, (_e, args) => {
-    assertString(args.id, 'id');
-    assertString(args.css, 'css');
-    if (!/^[a-zA-Z0-9_-]+$/.test(args.id)) throw new Error('Invalid theme id');
-    saveCustomThemeFile(args.id, args.css);
-  });
-  ipcMain.handle(IPC.DeleteCustomTheme, (_e, args) => {
-    assertString(args.id, 'id');
-    if (!/^[a-zA-Z0-9_-]+$/.test(args.id)) throw new Error('Invalid theme id');
-    deleteCustomThemeFile(args.id);
-  });
-
-  // --- Keybindings ---
-  ipcMain.handle(IPC.LoadKeybindings, () => {
-    return loadKeybindings(getUserDataDir());
-  });
-
-  ipcMain.handle(IPC.SaveKeybindings, (_e, args) => {
-    assertString(args?.json, 'json');
-    saveKeybindings(getUserDataDir(), args.json);
-  });
-
-  ipcMain.handle(IPC.CheckPathExists, (_e, args) => {
-    assertString(args.path, 'path');
-    // Terminal links check ~/ paths too.
-    const filePath = expandHome(args.path);
-    validatePath(filePath, 'path');
-    return fs.existsSync(filePath);
-  });
-
-  // --- Plan watcher cleanup ---
-  ipcMain.handle(IPC.StopPlanWatcher, (_e, args) => {
-    assertString(args.taskId, 'taskId');
-    stopPlanWatcher(args.taskId);
-  });
-
-  // --- Plan content (one-shot read) ---
-  ipcMain.handle(IPC.ReadPlanContent, (_e, args) => {
-    validatePath(args.worktreePath, 'worktreePath');
-    const fileName = typeof args.fileName === 'string' ? args.fileName : undefined;
-    if (fileName) validateRelativePath(fileName, 'fileName');
-    return readPlanForWorktree(args.worktreePath, fileName);
-  });
+  registerPersistenceHandlers(mcp, taskNames);
 
   registerPrCheckHandlers(win);
 
