@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const { gitCalls, statusOut, tempRoot, mockStart, mockBaseSha, mockShoot, mockServe, mockPorts } =
   vi.hoisted(() => ({
@@ -89,7 +89,16 @@ function answerWith(answer: object) {
 
 const login = { label: 'Login', before: '/login', after: '/' };
 
+const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+const runOn = (system: NodeJS.Platform) =>
+  Object.defineProperty(process, 'platform', { value: system });
+afterEach(() => {
+  if (platform) Object.defineProperty(process, 'platform', platform);
+});
+
 beforeEach(() => {
+  // Captures are refused on Windows, where CI runs these tests too.
+  runOn('linux');
   gitCalls.length = 0;
   statusOut.length = 0;
   mockStart.mockReset();
@@ -111,6 +120,24 @@ describe('captureTaskScreens', () => {
     );
     expect(mockStart).not.toHaveBeenCalled();
     expect(gitCalls).toEqual([]);
+  });
+
+  it('refuses on Windows, before running anything', async () => {
+    runOn('win32');
+    answerWith({ shots: [login] });
+    await expect(captureTaskScreens(args)).rejects.toThrow(
+      'Screenshots cannot be captured on Windows yet.',
+    );
+    expect(mockStart).not.toHaveBeenCalled();
+    expect(gitCalls).toEqual([]);
+    expect(readdirSync(tmpdir())).toEqual([]);
+  });
+
+  it.each(['darwin', 'linux'] as const)('captures on %s', async (system) => {
+    runOn(system);
+    answerWith({ shots: [login] });
+    const { shots } = await captureTaskScreens(args);
+    expect(shots.map((shot) => shot.label)).toEqual(['Login']);
   });
 
   it('serves both versions with the run’s environment, photographs them, then stops the servers', async () => {

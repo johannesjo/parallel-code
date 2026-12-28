@@ -8,6 +8,7 @@ import { invoke } from '../lib/ipc';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { errMessage, warn as logWarn } from '../lib/log';
+import { osPlatform } from '../lib/platform';
 import { store } from './core';
 import { runsInDocker } from './docker-task';
 import { showNotification, NOTIFICATION_ERROR_MS, type NotificationAction } from './notification';
@@ -41,11 +42,13 @@ export function takeUnseenScreens(taskId: string): boolean {
 
 /**
  * The capture runs Claude Code's CLI, so it is offered only where Claude is
- * installed; and not for a Docker task, whose app it would start on this
- * computer from files the agent wrote.
+ * installed; not for a Docker task, whose app it would start on this computer
+ * from files the agent wrote; and not on Windows, where the main process refuses
+ * it, as it could neither start the app nor stop what it started.
  */
 export function canCaptureScreens(task: Task): boolean {
   return (
+    osPlatform !== 'win32' &&
     !runsInDocker(task) &&
     store.availableAgents.some((agent) => agent.command === 'claude' && agent.available !== false)
   );
