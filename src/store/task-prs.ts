@@ -25,6 +25,7 @@ function parsePrUrl(url: string | undefined): string | null {
   return url;
 }
 
+/** The task's pull request URL, from its own PR link or a PR it was started from. */
 export function taskPrUrl(task: Task): string | null {
   return parsePrUrl(task.prUrl) ?? parsePrUrl(task.githubUrl);
 }

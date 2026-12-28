@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { buildCoordinatorMCPConfig, selectMcpJsonDir } from './register.js';
+import { buildCoordinatorMCPConfig, selectMcpJsonDir } from './mcp-launch-config.js';
 import { getDockerMcpServerDestPath } from './mcp-paths.js';
 import { getMCPRemoteServerUrl } from '../mcp/config.js';
 

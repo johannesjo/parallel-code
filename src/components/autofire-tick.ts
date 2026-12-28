@@ -1,4 +1,4 @@
-import type { StagedNotification } from '../store/types';
+import type { StagedNotification } from '../store/child-update-types';
 
 const PROMPT_MARKER_SCAN_CHARS = 500;
 

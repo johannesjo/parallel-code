@@ -10,7 +10,7 @@ import { hasOpenTaskPr, isPrBabysitStuck } from '../../store/pr-babysit';
 import { BabysitButton } from '../BabysitButton';
 import { CheckIcon, GitMergeIcon, GitPullRequestIcon, IssueOpenedIcon } from '../icons';
 import { StatusDot } from '../StatusDot';
-import { openTask, type CardTaskState } from './task-state';
+import { openTask, type CardTaskState } from '../../store/task-state';
 import { createTextFit } from './create-text-fit';
 
 /** The button label for a task that waits on you, by its state. */

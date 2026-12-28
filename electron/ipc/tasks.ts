@@ -1,12 +1,7 @@
 import { randomUUID } from 'crypto';
 import fs from 'fs';
-import {
-  createWorktree,
-  removeWorktree,
-  requireUnlocked,
-  worktreeCleanupWarning,
-  worktreePathFor,
-} from './git.js';
+import { createWorktree, removeWorktree, worktreeCleanupWarning, worktreePathFor } from './git.js';
+import { requireUnlocked } from './worktree-lock.js';
 import { withRepoLock } from './repo-lock.js';
 import { killAgent, notifyAgentListChanged, stopAgents } from './pty.js';
 import { stopPlanWatcher } from './plans.js';

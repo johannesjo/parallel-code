@@ -24,6 +24,9 @@ import type { CoordinatorNotifications } from './coordinator/notifications.js';
 import { injectSubTaskPreamble } from './preamble.js';
 import type { CoordinatedTask, CoordinatorState, LandSelfInput } from './types.js';
 
+// Landing starts about a hundred git processes, and some of these land three times.
+vi.setConfig({ testTimeout: 60_000 });
+
 const FIRST = '2026-03-02T09:15:00+01:00';
 const NEWEST = '2026-03-04T23:30:00-05:00';
 const MOVED = '2026-03-09T08:00:00+01:00';

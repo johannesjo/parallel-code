@@ -27,12 +27,12 @@ import { saveState } from '../store/persistence';
 import { rememberFromPrompt } from '../store/memory';
 import {
   sendPrompt,
-  settleChildUpdate,
   setTaskPromptDraft,
   setTaskPromptDraftActive,
   clearPrefillPrompt,
   clearInitialPrompt,
 } from '../store/tasks';
+import { settleChildUpdate } from '../store/child-updates';
 import { registerAction, unregisterAction } from '../store/focus';
 import { createFocusWhenReady } from '../lib/focus-when-ready';
 import { registerFocusFn, unregisterFocusFn, setTaskFocusedPanel } from '../store/focused-panel';

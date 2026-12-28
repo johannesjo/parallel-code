@@ -1,15 +1,15 @@
 import { createSignal } from 'solid-js';
-import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
-import { chatWorkingSince, leadChatState } from '../../store/agent-chat';
-import { store } from '../../store/core';
-import { getAgentHookStatus } from '../../store/agentHookStatus';
-import { isCheckSuiteBusy } from '../../store/check-suite-state';
-import { computeAttentionEntries, jumpToWaitingTask } from '../../store/sidebar-attention';
-import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from '../../store/taskStatus';
-import type { Task } from '../../store/types';
-import { isUserVerifyRunning } from '../../store/verification';
-import { plainMarkdownLine } from '../../lib/plain-markdown';
-import { isQueuedRun } from '../../lib/verification-run';
+import type { AgentChatState, ChatItem } from '../../electron/shared/agent-chat-types';
+import { chatWorkingSince, leadChatState } from './agent-chat';
+import { store } from './core';
+import { getAgentHookStatus } from './agentHookStatus';
+import { isCheckSuiteBusy } from './check-suite-state';
+import { computeAttentionEntries, jumpToWaitingTask } from './sidebar-attention';
+import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from './taskStatus';
+import type { Task } from './types';
+import { isUserVerifyRunning } from './verification';
+import { plainMarkdownLine } from '../lib/plain-markdown';
+import { isQueuedRun } from '../lib/verification-run';
 
 /** How a linked task is doing, from the card's point of view. */
 export type CardTaskState = 'needs_input' | 'error' | 'review' | 'active' | 'ready' | 'idle';

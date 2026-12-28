@@ -20,7 +20,7 @@ vi.mock('../store/tasks', () => ({
   noteHeldPasteInput: mocks.noteHeldPasteInput,
   sendPrompt: mocks.sendPrompt,
 }));
-vi.mock('../components/board/task-state', () => ({ openTask: mocks.showTask }));
+vi.mock('../store/task-state', () => ({ openTask: mocks.showTask }));
 vi.mock('../store/task-review', () => ({
   canFinish: mocks.canFinish,
   openTaskReview: mocks.openTaskReview,

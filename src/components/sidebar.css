@@ -575,20 +575,20 @@ span.project-fold {
 .sidebar-rail-tile {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
   background: color-mix(in srgb, var(--tile) 22%, transparent);
   color: var(--fg);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 600;
 }
 
 /* Ringed in the panel's colour, so it stands off the tile. */
 .sidebar-rail-dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 4px;
+  right: 4px;
   width: 8px;
   height: 8px;
   border-radius: 50%;

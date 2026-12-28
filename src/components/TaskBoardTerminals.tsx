@@ -18,7 +18,7 @@ import type { MoreMenuItem } from './chat/MoreMenu';
 import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { CloseIcon, MinusIcon, TerminalIcon } from './icons';
 import { openPromptPeek } from './PromptPeek';
-import { holdWorking } from './task-board-hold';
+import { holdWorking } from '../store/task-board-hold';
 
 /** Open standalone terminals in sidebar order, matching the board search. */
 export function boardTerminals(query: string): Terminal[] {

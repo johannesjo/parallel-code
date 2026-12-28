@@ -4,13 +4,13 @@ import {
   isBaselineInformational,
   MATERIAL_COVERAGE_DELTA,
   type CoverageComparison,
-} from '../lib/coverage-comparison';
+} from './coverage-comparison';
 import type { SubtaskVerification } from '../store/types';
 import {
   summarizeVerificationRun,
   usesVerificationRun,
   type VerificationSummaryKind,
-} from '../lib/verification-run';
+} from './verification-run';
 
 export type MergeReadinessCheckStatus = 'pass' | 'warning' | 'blocked' | 'checking' | 'neutral';
 

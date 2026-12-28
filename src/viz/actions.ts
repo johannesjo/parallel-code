@@ -1,5 +1,5 @@
 import { IPC } from '../../electron/ipc/channels';
-import { openTask as showTask } from '../components/board/task-state';
+import { openTask as showTask } from '../store/task-state';
 import { autoTaskNameFromPrompt } from '../lib/clean-task-name';
 import { invoke } from '../lib/ipc';
 import { isAgentChat } from '../store/agent-chat';

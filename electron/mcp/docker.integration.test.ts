@@ -14,7 +14,7 @@ import {
   selectMcpJsonDir,
   buildCoordinatorMCPConfig,
   validateStartMCPServerArgs,
-} from '../ipc/register.js';
+} from '../ipc/mcp-launch-config.js';
 import { getDockerMcpServerDestPath } from '../ipc/mcp-paths.js';
 
 const RUN_DOCKER_MCP_TEST = process.env.RUN_DOCKER_MCP_TEST === '1';

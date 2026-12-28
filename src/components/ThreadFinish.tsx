@@ -9,7 +9,7 @@ import { isWorking, type ThreadUpdate } from '../store/project-catch-up';
 import { CANCEL_MERGE_TITLE } from './finish-request-action';
 import { createFinishStep } from './finish-step';
 import { FinishNote } from './FinishRequestCard';
-import { subtaskWaitLabel } from './task-board-lanes';
+import { subtaskWaitLabel } from '../store/task-board-lanes';
 
 /** Whether landing the task is up to the user now, rather than to its agent, subtasks or PR. */
 function isFinishable(update: ThreadUpdate, asked: boolean, merging: boolean): boolean {

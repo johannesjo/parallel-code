@@ -31,6 +31,10 @@ try {
     "import fs from 'node:fs';\nfs.writeFileSync('/tmp/out', 'data');\n",
   );
   writeFileSync(
+    join(ipcDir, 'register-mcp.ts'),
+    "import fs from 'node:fs';\nfs.writeFileSync('/tmp/out', 'data');\n",
+  );
+  writeFileSync(
     join(mcpDir, 'atomic.ts'),
     "import { writeFileSync } from 'node:fs';\nwriteFileSync('/tmp/out', 'data');\n",
   );
@@ -58,7 +62,11 @@ try {
     .map((result) => result.path.replaceAll('\\', '/'))
     .sort();
 
-  const expectedSuffixes = ['/electron/ipc/register.ts', '/electron/mcp/unsafe.ts'];
+  const expectedSuffixes = [
+    '/electron/ipc/register-mcp.ts',
+    '/electron/ipc/register.ts',
+    '/electron/mcp/unsafe.ts',
+  ];
   const missing = expectedSuffixes.filter(
     (suffix) => !directWriteMatches.some((path) => path.endsWith(suffix)),
   );

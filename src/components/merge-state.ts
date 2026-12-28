@@ -46,7 +46,7 @@ import type {
   UncommittedFile,
   WorktreeStatus,
 } from '../ipc/types';
-import { buildMergeReadiness } from './merge-readiness';
+import { buildMergeReadiness } from '../lib/merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
 
 interface MergeStateProps {

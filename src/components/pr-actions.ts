@@ -10,6 +10,7 @@ import {
   stageReviewFeedbackPrompt,
 } from '../store/github';
 import { getPrChecks, searchTaskPrs, type TaskPrSearch } from '../store/store';
+import { taskPrUrl } from '../store/task-prs';
 import type { PrMergeMethod, PullRequestDetails } from '../ipc/types';
 import type { Task } from '../store/types';
 
@@ -28,14 +29,6 @@ export const PR_MERGE_ACTIONS: Record<PrMergeMethod, string> = {
   merge: 'Merge',
   rebase: 'Rebase and merge',
 };
-
-/** The task's pull request URL, from its own PR link or a PR it was started from. */
-export function taskPrUrl(task: Task): string | undefined {
-  return [task.prUrl, task.githubUrl].find((url) => {
-    const parsed = url ? parseGitHubUrl(url) : null;
-    return parsed?.type === 'pull' && !!parsed.number;
-  });
-}
 
 /** GitHub withholds the merge until required reviews or checks pass; admins may bypass it. */
 export const prIsBlocked = (pr: PullRequestDetails): boolean => pr.mergeStateStatus === 'BLOCKED';
@@ -213,7 +206,7 @@ export function createFinishPr(props: FinishPrProps) {
       return props.task;
     },
     get prUrl() {
-      return taskPrUrl(props.task);
+      return taskPrUrl(props.task) ?? undefined;
     },
   });
   // Opts out of a merged PR that misses local commits, another branch's PR, a PR

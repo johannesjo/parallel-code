@@ -52,7 +52,6 @@ vi.mock('../documents/store', async (importOriginal) => ({
 }));
 vi.mock('../store/tasks', () => ({
   sendPrompt: mocks.sendPrompt,
-  settleChildUpdate: mocks.settleChildUpdate,
   clearPrefillPrompt: (taskId: string) => setStore('tasks', taskId, 'prefillPrompt', undefined),
   clearInitialPrompt: (taskId: string) => setStore('tasks', taskId, 'initialPrompt', undefined),
   setTaskPromptDraft: (taskId: string, value: string) =>
@@ -60,6 +59,7 @@ vi.mock('../store/tasks', () => ({
   setTaskPromptDraftActive: (taskId: string, active: boolean) =>
     setStore('tasks', taskId, 'promptDraftActive', active),
 }));
+vi.mock('../store/child-updates', () => ({ settleChildUpdate: mocks.settleChildUpdate }));
 vi.mock('../store/focus', () => ({ registerAction: vi.fn(), unregisterAction: vi.fn() }));
 vi.mock('../store/focused-panel', () => ({
   registerFocusFn: mocks.registerFocusFn,

@@ -10,7 +10,7 @@ import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
 import type { Project, Task } from '../store/types';
 import { setBoardQuery } from './BoardSearch';
 import { TaskBoard } from './TaskBoard';
-import { forgetWorkingHolds } from './task-board-hold';
+import { forgetWorkingHolds } from '../store/task-board-hold';
 import { navigateBoardTask } from './task-board-keys';
 
 const { openDocumentWorkspace, closeDocumentWorkspace, docs } = vi.hoisted(() => ({

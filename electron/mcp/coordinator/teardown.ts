@@ -71,8 +71,8 @@ function clearTaskControlState(c: CoordinatorInternals, taskId: string): void {
   c.controlMap.delete(taskId);
 }
 
-/** Stops the task's check runs and agents, runs the project's teardown script,
- *  then deletes the worktree and branch. After a `merge` it fails with an
+/** Stops the task's check runs, card requests and agents, runs the project's teardown
+ *  script, then deletes the worktree and branch. After a `merge` it fails with an
  *  UnmergedWorkError when they hold work that is not in it. Resolves to what to
  *  tell the renderer with MCP_TaskClosed. */
 async function killAgentsAndDeleteWorktree(
@@ -83,7 +83,8 @@ async function killAgentsAndDeleteWorktree(
   teardownWarning?: string;
 }> {
   // Also when a landed task is then kept for more work: that is judged by what is in the
-  // worktree, which a run would keep changing. The runs can be started again.
+  // worktree, which a run would keep changing. None starts while `closingTaskIds` holds the
+  // task; after that they can be started again.
   cancelTaskRuns(verificationRunner, task.id);
   // Kill the agent. For Docker sub-tasks, killAgent also calls docker stop on the
   // sub-task's own container (via stopDockerContainer in pty.ts), which cleanly
@@ -109,8 +110,6 @@ async function killAgentsAndDeleteWorktree(
   if (kept) throw new UnmergedWorkError(kept);
   // The coordinator keeps a task whose removal failed, so that it can be retried.
   if (removalWarning) throw new Error(removalWarning);
-  // The renderer only now learns that the task is gone, so it may have started one meanwhile.
-  cancelTaskRuns(verificationRunner, task.id);
   const warnings = [
     merge?.warning && `Merged into ${merge.mainBranch}. ${merge.warning}`,
     teardownWarning,

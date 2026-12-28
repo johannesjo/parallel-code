@@ -5,11 +5,13 @@
  * the command wrote to `PC_OUT_FILE`. See docs/cards.md.
  */
 
+import { mkdtempSync, writeFileSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import type { CardCheckResult } from './shared-types.js';
 import type { VerificationRunner } from './verify.js';
+import { cancelCardRequests } from './ask-code.js';
 
 /** The result file's ceiling; each slot's own limit is far lower. */
 export const CARD_OUT_MAX_BYTES = 64 * 1024;
@@ -51,8 +53,8 @@ export function suiteRunKey(taskId: string, checkId: string): string {
   return `${suiteKeyPrefix(taskId)}${checkId}`;
 }
 
-/** Stops a task's verify run, suite checks and card checks. Call it before deleting the
- *  worktree, which a run still going would keep writing into. */
+/** Stops a task's verify run, suite checks, card checks and the model requests of its cards.
+ *  Call it before deleting the worktree, which a run still going would keep in use. */
 export function cancelTaskRuns(
   runner: Pick<VerificationRunner, 'cancel' | 'cancelPrefix'>,
   taskId: string,
@@ -60,18 +62,16 @@ export function cancelTaskRuns(
   runner.cancel(taskId);
   runner.cancelPrefix(suiteKeyPrefix(taskId));
   runner.cancelPrefix(cardRunKeyPrefix(taskId));
+  cancelCardRequests(taskId);
 }
 
-async function writeContext(
-  dir: string,
-  request: CardCheckRequest,
-): Promise<Record<string, string>> {
+function writeContext(dir: string, request: CardCheckRequest): Record<string, string> {
   const diffFile = path.join(dir, 'diff.patch');
-  await fs.writeFile(diffFile, request.diff);
+  writeFileSync(diffFile, request.diff);
   const env = { ...request.env, PC_OUT_FILE: path.join(dir, 'out.json'), PC_DIFF_FILE: diffFile };
   if (request.previous === undefined) return env;
   const previousFile = path.join(dir, 'previous.json');
-  await fs.writeFile(previousFile, request.previous);
+  writeFileSync(previousFile, request.previous);
   return { ...env, PC_PREVIOUS_FILE: previousFile };
 }
 
@@ -112,9 +112,11 @@ export async function runCardCheck(
   runner: Pick<VerificationRunner, 'start'>,
   request: CardCheckRequest,
 ): Promise<CardCheckResult> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pc-card-'));
+  // Synchronous up to `start`, which registers the run: a cancel would miss a run that is
+  // still writing its files, and the check would then start in a worktree being deleted.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'pc-card-'));
   try {
-    const env = await writeContext(dir, request);
+    const env = writeContext(dir, request);
     const run = await runner.start({
       key: request.key,
       taskId: request.taskId,

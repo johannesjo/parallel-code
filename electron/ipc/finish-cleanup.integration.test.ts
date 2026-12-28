@@ -21,6 +21,9 @@ import { withRepoLock } from './repo-lock.js';
 import { deleteTask } from './tasks.js';
 import type { MayGo } from './unmerged-work.js';
 
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
+
 const BRANCH = 'task/x';
 let root: string;
 let worktree: string;

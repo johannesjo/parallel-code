@@ -53,6 +53,7 @@ import type { ReviewModelSettings } from '../lib/task-review';
 import type { CheckSuite, ProjectCheck } from '../../electron/shared/checks';
 import type { DockerSource } from '../lib/docker';
 import type { LookPreset, AppearanceMode } from '../lib/look';
+import type { SentChildUpdate, StagedNotification } from './child-update-types';
 import type { ShellLayoutMode } from '../lib/shellLayout';
 import type { KeyBinding } from '../lib/keybindings';
 import type { FeatureHintId } from '../lib/feature-hints';
@@ -65,18 +66,6 @@ import type { ReasoningWorkspace } from '../investigation/editing';
 export type KeybindingOverride = Partial<Pick<KeyBinding, 'key' | 'modifiers'>> | null;
 
 export type GitIsolationMode = 'worktree' | 'direct' | 'none';
-
-export interface StagedNotification {
-  batchId: string;
-  notificationIds: string[];
-  text: string;
-  autoFireAt: number;
-  userEdited: boolean;
-  hiddenCompletionCount?: number;
-}
-
-/** One batch of child updates as it was sent, whatever is staged since. */
-export type SentChildUpdate = Pick<StagedNotification, 'batchId' | 'notificationIds' | 'text'>;
 
 export type LandingState =
   | 'landing_escalated'

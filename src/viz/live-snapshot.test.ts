@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../store/agent-background-work', () => ({
   agentBackgroundWork: mocks.agentBackgroundWork,
 }));
-vi.mock('../components/board/task-state', () => ({ cardTaskState: mocks.cardTaskState }));
+vi.mock('../store/task-state', () => ({ cardTaskState: mocks.cardTaskState }));
 vi.mock('../store/taskStatus', () => ({ isAgentIdle: mocks.isAgentIdle }));
 vi.mock('../store/sidebar-attention', () => ({
   mostPressingAttention: mocks.mostPressingAttention,

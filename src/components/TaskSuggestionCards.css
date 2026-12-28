@@ -109,6 +109,44 @@
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
+/* A switch, so it reads as on or off beside plain buttons: the Clean looks give
+   every button here the same fill, pressed or not. */
+.task-suggestion-actions .task-suggestion-when-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-suggestion-switch {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: 22px;
+  height: 12px;
+  padding: 2px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+
+.task-suggestion-switch::before {
+  content: '';
+  display: block;
+  width: 0;
+  /* Drawn as a border: Windows high contrast mode drops backgrounds. */
+  border: 3px solid currentColor;
+  border-radius: 50%;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+[aria-pressed='true'] > .task-suggestion-switch {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+[aria-pressed='true'] > .task-suggestion-switch::before {
+  border-color: var(--accent-text);
+  transform: translateX(10px);
+}
+
 /* The primary action is marked by full-strength text, not colour. */
 .task-suggestion-actions .task-suggestion-start {
   /* Fits "Starting…", so the row does not move when the label swaps. */
@@ -273,6 +311,7 @@
   }
 
   .task-suggestion-actions button,
+  .task-suggestion-switch::before,
   .task-proposals-head button {
     transition: none;
   }

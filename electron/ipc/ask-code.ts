@@ -75,6 +75,9 @@ const activeRequests = new RequestRegistry<StoppableRun>({
   timeoutMs: ASK_CODE_TIMEOUT_MS,
 });
 
+/** The card requests still going, so that closing their task can stop them. */
+const cardRequests = new Map<string, { taskId: string; send: (msg: unknown) => void }>();
+
 /** Agent consults get their own slots, so running ones never starve tours and reviews. */
 const consultRequests = new RequestRegistry<StoppableRun>({
   maxConcurrent: CONSULT_LIMITS.runningTotal,
@@ -167,14 +170,28 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   cancelAskAboutCode(requestId);
 
   const sendToChannel = (msg: unknown) => {
+    if (asRecord(msg).type === 'done') cardRequests.delete(requestId);
     if (!win.isDestroyed()) win.webContents.send(`channel:${channelId}`, msg);
   };
 
-  if (provider === 'codex') {
-    askAboutCodeCodex(args, sendToChannel, activeRequests);
-    return;
+  if (provider === 'codex') askAboutCodeCodex(args, sendToChannel, activeRequests);
+  else askAboutCodeClaude(args, sendToChannel, activeRequests);
+  if (args.purpose === 'card' && args.taskId)
+    cardRequests.set(requestId, { taskId: args.taskId, send: sendToChannel });
+}
+
+/**
+ * Stops the model requests of a task's cards. Their CLIs run in its worktree, and Windows
+ * does not delete a folder that is a running process's working directory.
+ */
+export function cancelCardRequests(taskId: string): void {
+  for (const [requestId, request] of [...cardRequests]) {
+    if (request.taskId !== taskId) continue;
+    // Before the CLI ends, which would be reported as a failure of the model.
+    request.send({ type: 'error', text: 'Stopped: the task is being closed.' });
+    request.send({ type: 'done', exitCode: 1 });
+    cancelAskAboutCode(requestId);
   }
-  askAboutCodeClaude(args, sendToChannel, activeRequests);
 }
 
 /** Finds the answer in what a CLI prints to stdout. */

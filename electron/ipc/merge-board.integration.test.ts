@@ -65,7 +65,7 @@ describe.skipIf(process.platform === 'win32')('while a merge runs', () => {
     const repo = createRepo(base);
     hangingHook(repo, 'post-merge', { in: repo.root });
     const running = merge(repo);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     expect(onDisk(repo)).toBe(BOARD);
     return { repo, running };
   }
@@ -117,7 +117,7 @@ describe.skipIf(process.platform === 'win32')('while a merge runs', () => {
     const repo = createRepo(base, 'merge commit');
     hangingHook(repo, 'pre-merge-commit', { in: repo.root });
     const running = merge(repo).catch((err: unknown) => err);
-    await hookRuns(repo);
+    await hookRuns(repo, running);
     write(repo.root, 'README.md', 'edited meanwhile\n');
     full.for = 'KANBAN.md';
     await stopGitOperations();

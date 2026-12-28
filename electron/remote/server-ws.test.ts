@@ -49,7 +49,9 @@ vi.mock('os', async (importOriginal) => ({
 const pty = await import('../ipc/pty.js');
 const { observeAgentDialogInput, observeAgentHook, registerAgentLaunch, retireAgentLaunch } =
   await import('../agent-hooks/observations.js');
-const { startRemoteServer, isBrowserOriginAllowed, buildRemoteCsp } = await import('./server.js');
+const { startRemoteServer } = await import('./server.js');
+const { isBrowserOriginAllowed } = await import('./http-helpers.js');
+const { buildRemoteCsp } = await import('./static-files.js');
 
 let port = 0;
 let coordinatorToken = '';

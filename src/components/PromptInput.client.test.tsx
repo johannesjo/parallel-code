@@ -1,4 +1,4 @@
-import { clearStagedNotification, setStagedNotificationUserEdited } from '../store/tasks';
+import { clearStagedNotification, setStagedNotificationUserEdited } from '../store/child-updates';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { batch, createSignal, untrack } from 'solid-js';
@@ -81,12 +81,15 @@ vi.mock('../store/tasks', async (importOriginal) => {
     AgentInputWaitingError,
     AgentPromptPastedError,
     holdInterruptedPromptPaste: vi.fn(),
-    clearStagedNotification: vi.fn(),
-    setStagedNotificationUserEdited: vi.fn(),
     setTaskTerminalInputPendingFromQuestion: vi.fn(),
-    settleChildUpdate: vi.fn(),
   };
 });
+vi.mock('../store/child-updates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/child-updates')>()),
+  clearStagedNotification: vi.fn(),
+  setStagedNotificationUserEdited: vi.fn(),
+  settleChildUpdate: vi.fn(),
+}));
 
 const disposers: Array<() => void> = [];
 

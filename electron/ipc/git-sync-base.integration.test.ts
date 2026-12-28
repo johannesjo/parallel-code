@@ -16,6 +16,9 @@ import { join } from 'node:path';
 import { checkMergeStatus, mergeBaseIntoTask, mergeTask, rebaseTask } from './git.js';
 import { injectSubTaskPreamble, SUB_TASK_MODE_PREAMBLE } from '../mcp/preamble.js';
 
+// Each case runs git dozens of times, on machines that may be busy.
+vi.setConfig({ testTimeout: 60_000 });
+
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {

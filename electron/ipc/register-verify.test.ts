@@ -1,15 +1,33 @@
-// The verify handler tells the renderer when a queued run gets its slot.
+// The verify handler tells the renderer when a queued run gets its slot, and like the card
+// check and model card handlers starts nothing on a sub-task its coordinator is closing.
 import type { BrowserWindow } from 'electron';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerAllHandlers } from './register.js';
+import { askAboutCode } from './ask-code.js';
 import { IPC } from './channels.js';
-import type { VerificationRun } from './shared-types.js';
+import type { CardCheckResult, VerificationRun } from './shared-types.js';
+import { Coordinator } from '../mcp/coordinator.js';
 
-const { handlers } = vi.hoisted(() => ({
+const { handlers, loaded } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
+  loaded: { coordinator: null as unknown },
+}));
+vi.mock('./mcp-runtime.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./mcp-runtime.js')>();
+  return {
+    ...original,
+    createMcpRuntime: (opts: Parameters<typeof original.createMcpRuntime>[0]) => ({
+      ...original.createMcpRuntime(opts),
+      coordinator: () => loaded.coordinator,
+    }),
+  };
+});
+vi.mock('./ask-code.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./ask-code.js')>()),
+  askAboutCode: vi.fn(),
 }));
 vi.mock('electron', () => ({
   ipcMain: {
@@ -52,6 +70,7 @@ const startOf = (taskId: string) =>
 beforeEach(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'register-verify-')));
   send.mockClear();
+  vi.mocked(askAboutCode).mockClear();
   registerAllHandlers({
     on: vi.fn(),
     isDestroyed: () => false,
@@ -60,6 +79,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  loaded.coordinator = null;
   await handlers.get(IPC.StopRemoteServer)?.(undefined, {});
   handlers.clear();
   fs.rmSync(dir, { recursive: true, force: true });
@@ -92,3 +112,94 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+describe.skipIf(process.platform === 'win32')('while a coordinator closes a sub-task', () => {
+  const ran = () => fs.existsSync(path.join(dir, 'ran'));
+  const checks = {
+    verify: () => verify('sub', 'touch ran'),
+    suite: () =>
+      call(IPC.RunTaskVerification, {
+        taskId: 'sub',
+        worktreePath: dir,
+        command: 'touch ran',
+        checkSuite: true,
+        checkId: 'unit',
+        onOutput: { __CHANNEL_ID__: 'suite-output' },
+      }) as Promise<VerificationRun>,
+    card: async () => {
+      const result = (await call(IPC.RunCardCheck, {
+        taskId: 'sub',
+        cardId: 'lint',
+        worktreePath: dir,
+        command: 'touch ran',
+        mode: 'exit-code',
+        diff: '',
+      })) as CardCheckResult;
+      return result.run;
+    },
+  };
+
+  it.each(Object.entries(checks))('starts no %s run until the close ends', async (_kind, run) => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect(await run()).toMatchObject({
+      command: 'touch ran',
+      status: 'cancelled',
+      message: 'Not started: the task is being closed.',
+    });
+    expect(ran()).toBe(false);
+
+    // The task was kept, or its removal failed.
+    coordinator.closingTaskIds.delete('sub');
+    expect((await run()).status).toBe('passed');
+    expect(ran()).toBe(true);
+  });
+
+  it('still runs the checks of other tasks', async () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect((await verify('other', 'touch ran')).status).toBe('passed');
+  });
+});
+
+describe('a model request while a coordinator closes a sub-task', () => {
+  const ask = (taskId: string, purpose: string) =>
+    call(IPC.AskAboutCode, {
+      requestId: `${taskId}-${purpose}`,
+      purpose,
+      prompt: 'List the risks.',
+      cwd: dir,
+      provider: 'claude',
+      taskId,
+      onOutput: { __CHANNEL_ID__: 'ask-output' },
+    });
+
+  it('is refused for a card until the close ends', () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    expect(() => ask('sub', 'card')).toThrow('Not started: the task is being closed.');
+    expect(askAboutCode).not.toHaveBeenCalled();
+
+    // The task was kept, or its removal failed.
+    coordinator.closingTaskIds.delete('sub');
+    ask('sub', 'card');
+    expect(askAboutCode).toHaveBeenCalledOnce();
+  });
+
+  it("starts for another task's card and for what the user asks", () => {
+    const coordinator = new Coordinator();
+    loaded.coordinator = coordinator;
+    coordinator.closingTaskIds.add('sub');
+
+    ask('other', 'card');
+    ask('sub', 'review');
+
+    expect(askAboutCode).toHaveBeenCalledTimes(2);
+  });
+});

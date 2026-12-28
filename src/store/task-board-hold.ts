@@ -1,6 +1,6 @@
 import { batch } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import type { CardTaskState } from './board/task-state';
+import type { CardTaskState } from './task-state';
 
 /** How long a card stays in Working after its agent goes quiet. */
 export const WORKING_HOLD_MS = 2_000;

@@ -6,7 +6,11 @@ import {
   changedDuringRun,
   compileVerificationFailurePrompt,
 } from '../lib/verification-run';
-import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../../electron/shared/verification-run';
+import {
+  CLOSING_RUN_MESSAGE,
+  HELD_RUN_MESSAGE,
+  pendingVerificationRun,
+} from '../../electron/shared/verification-run';
 import {
   VERIFY_CHECK_ID,
   type ChangeScan,
@@ -128,7 +132,8 @@ async function invokeRun(
 }
 
 /** Runs the project's verify command in the task worktree. Resolves with the
- *  finished run, or undefined when the task has no command to run or is closing. */
+ *  finished run, or undefined when the task has no command to run or the user is closing it.
+ *  While its coordinator closes it, the main process refuses with a cancelled run. */
 export async function runTaskVerification(
   taskId: string,
   options: VerificationRunOptions = {},
@@ -160,8 +165,11 @@ export async function runTaskVerification(
   if (!isCurrent()) return run;
   setBackgroundGenerations(taskId, undefined);
   clearLiveOutput(taskId);
-  // A background run that was held or stopped says nothing about the code.
-  setRun(taskId, options.background && run.status === 'cancelled' ? previous : run);
+  // A background run that was held or stopped says nothing about the code, nor does any
+  // run refused because the coordinator is closing the task, which may yet be kept.
+  const saysNothing =
+    run.status === 'cancelled' && (options.background || run.message === CLOSING_RUN_MESSAGE);
+  setRun(taskId, saysNothing ? previous : run);
   showVerificationInCheckSuite(taskId);
   void saveState();
   return run;

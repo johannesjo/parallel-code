@@ -55,7 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-// Matches MAX_NOTES_BYTES in electron/remote/server.ts.
+// Matches MAX_NOTES_BYTES in electron/remote/phone-task-handlers.ts.
 private const val MAX_NOTES_BYTES = 100 * 1024
 
 @OptIn(ExperimentalMaterial3Api::class)

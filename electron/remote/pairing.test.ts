@@ -41,7 +41,8 @@ vi.mock('../mcp/atomic.js', async (importOriginal) => {
   };
 });
 
-const { startRemoteServer, toFriendlyListenError } = await import('./server.js');
+const { startRemoteServer } = await import('./server.js');
+const { toFriendlyListenError } = await import('./network-address.js');
 
 type Resp = { status: number; json: () => Promise<unknown> };
 
