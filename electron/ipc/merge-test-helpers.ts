@@ -7,6 +7,8 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { setTimeout as delay } from 'timers/promises';
+import { inspect } from 'util';
 import { cancelGitOperations } from './git-operations.js';
 
 export const BRANCH = 'task/a';
@@ -338,15 +340,24 @@ export function removeHook({ root }: TestRepo, name: string): void {
   fs.rmSync(path.join(root, '.git', 'hooks', name));
 }
 
-/** The process a hanging hook waits for, once it runs. */
-export async function hookRuns({ state }: TestRepo): Promise<number> {
+/**
+ * The process a hanging hook waits for, once it runs. `running` is what has git start it: once
+ * that has ended, the hook does not come anymore. Sets no time limit of its own, as over a hundred
+ * git processes can come before the hook, which takes long on a busy machine.
+ */
+export async function hookRuns({ state }: TestRepo, running: Promise<unknown>): Promise<number> {
   const file = path.join(state, 'pid');
-  const started = Date.now();
-  while (!read(file)?.trim()) {
-    if (Date.now() - started > 15_000) throw new Error('the hook did not run');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  const outcome = running.then(
+    (result) => inspect(result),
+    (err: unknown) => inspect(err),
+  );
+  for (;;) {
+    const ended = await Promise.race([outcome, delay(10)]);
+    // Read after that, as the hook may have run just before the end.
+    const pid = read(file)?.trim();
+    if (pid) return Number(pid);
+    if (ended !== undefined) throw new Error(`the hook did not run before this ended: ${ended}`);
   }
-  return Number(read(file));
 }
 
 export function isAlive(pid: number): boolean {
@@ -368,7 +379,7 @@ export async function cancelWhileHanging<T>(
   meanwhile?: () => void,
 ): Promise<T | Error> {
   const outcome = running.catch((err: unknown) => err as Error);
-  const pid = await hookRuns(repo);
+  const pid = await hookRuns(repo, outcome);
   meanwhile?.();
   if (!cancelGitOperations(repo.worktree)) throw new Error('there was nothing to cancel');
   const ended = await outcome;

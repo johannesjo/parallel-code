@@ -305,7 +305,7 @@ function addSubmodule({ root }: TestRepo): void {
 /** Kills the app while git waits for a hook. */
 async function crashInHook(repo: TestRepo, action: Action): Promise<number> {
   const { child, ended } = run(repo, action);
-  const pid = await hookRuns(repo);
+  const pid = await hookRuns(repo, ended);
   child.kill('SIGKILL');
   expect((await ended).killed).toBe(true);
   // Git outlives the app, and so does the hook it waits for.
@@ -425,7 +425,7 @@ const groupOf = (pid: number) =>
 /** Kills git where it hangs, and the app with it: as in a power cut, and always on Windows. */
 async function crashWithGit(repo: TestRepo, action: Action): Promise<void> {
   const { child, ended } = run(repo, action);
-  const group = groupOf(await hookRuns(repo));
+  const group = groupOf(await hookRuns(repo, ended));
   expect(group).not.toBe(groupOf(process.pid));
   child.kill('SIGKILL');
   process.kill(-group, 'SIGKILL');
@@ -647,7 +647,7 @@ describeOnPosix.concurrent('killed together with git, among the files it was wri
     const args = ['rebase', '--merge', '--autostash', '--autosquash', 'main'];
     const rebase = spawn('git', args, { cwd: repo.worktree, detached: true, stdio: 'ignore' });
     const ended = once(rebase, 'close');
-    process.kill(-groupOf(await hookRuns(repo)), 'SIGKILL');
+    process.kill(-groupOf(await hookRuns(repo, ended)), 'SIGKILL');
     await ended;
     const gitDir = git(repo.worktree, 'rev-parse', '--absolute-git-dir');
     const autostash = path.join(gitDir, 'rebase-merge', 'autostash');
@@ -995,7 +995,7 @@ it.skipIf(process.platform === 'win32')(
     hangingFilter(repo, 'README.md', repo.worktree);
 
     const recovering = recoverMerges([merge]);
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, recovering);
     const edit = vi.fn();
     const editing = withCheckoutLock(repo.worktree, edit);
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -1026,7 +1026,7 @@ it.skipIf(process.platform === 'win32')(
     hangingFilter(repo, 'notes.txt', repo.root);
 
     const updating = rebaseTask(repo.worktree, 'main');
-    const pid = await hookRuns(repo);
+    const pid = await hookRuns(repo, updating);
     const edit = vi.fn();
     const editing = withCheckoutLock(repo.root, edit);
     await new Promise((resolve) => setTimeout(resolve, 200));
