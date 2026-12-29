@@ -14,7 +14,7 @@ import {
 } from './pr-checks-state';
 import { awaitsOpenPr } from './task-prs';
 import type { Task } from './types';
-import { boardLaneOf, subtaskWaitLabel } from './task-board-lanes';
+import { boardLaneOf, boardLanes, subtaskWaitLabel } from './task-board-lanes';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 
@@ -247,6 +247,40 @@ it('keeps a coordinator in Working while a subtask works, back to Stopped after'
   // A subtask being closed no longer works for its coordinator.
   setStore('tasks', 'child', 'closingStatus', 'closing');
   expect(boardLaneOf(store.tasks.coord)).toBe('stopped');
+});
+
+it('shares child lookups between cards and follows a subtask moved to another parent', () => {
+  const parent = vi.fn(() => 'one');
+  const tasks = Array.from({ length: 40 }, (_, i) => ({ ...task, id: String(i) }));
+  setStore(
+    'tasks',
+    reconcile({
+      ...Object.fromEntries(tasks.map((t) => [t.id, t])),
+      one: { ...task, id: 'one' },
+      two: { ...task, id: 'two' },
+      child: {
+        ...task,
+        id: 'child',
+        coordinatedBy: 'one',
+        reviewStatus: { state: 'running', startedAt: 1 },
+      },
+      other: {
+        ...task,
+        id: 'other',
+        get coordinatedBy() {
+          return parent();
+        },
+      },
+    }),
+  );
+  boardLanes(tasks);
+  expect(parent.mock.calls.length).toBeLessThan(tasks.length);
+  expect(subtaskWaitLabel(store.tasks.one)).toBe('Waiting on 1 subtask');
+  setStore('tasks', 'child', 'coordinatedBy', 'two');
+  expect(subtaskWaitLabel(store.tasks.one)).toBe('');
+  expect(subtaskWaitLabel(store.tasks.two)).toBe('Waiting on 1 subtask');
+  setStore('tasks', reconcile({ two: { ...task, id: 'two' } }));
+  expect(subtaskWaitLabel(store.tasks.two)).toBe('');
 });
 
 it('keeps a coordinator whose own agent needs you in Needs you, subtasks working or not', () => {

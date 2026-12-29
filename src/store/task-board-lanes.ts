@@ -1,3 +1,5 @@
+import { createMemo, createRoot } from 'solid-js';
+import { isServer } from 'solid-js/web';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { store } from './core';
 import { isTaskBackgrounded } from './background-tasks';
@@ -64,17 +66,36 @@ function isFamilyWorking(task: Task, seen: Set<string>): boolean {
   return workingSubtaskCount(task, seen) > 0;
 }
 
+// The board, each card and the phone read this separately. Index only the family
+// relationships so that activity in one task doesn't rebuild the index.
+function indexChildren(): Map<string, Task[]> {
+  const children = new Map<string, Task[]>();
+  for (const child of Object.values(store.tasks)) {
+    const parent = child?.coordinatedBy;
+    if (!parent || isHiddenAgentTaskId(child.id)) continue;
+    const siblings = children.get(parent);
+    if (siblings) siblings.push(child);
+    else children.set(parent, [child]);
+  }
+  return children;
+}
+
+const childrenByParent = createRoot(() => {
+  // Solid's server build only evaluates a memo once, even as the store changes.
+  if (isServer) return indexChildren;
+  const index = createMemo(indexChildren);
+  return index;
+});
+
 /** How many of a coordinator's open subtasks are at work. `seen` stops a
  *  `coordinatedBy` cycle from bad persisted data recursing forever. */
-function workingSubtaskCount(task: Task, seen = new Set<string>()): number {
-  seen.add(task.id);
-  return Object.values(store.tasks).filter(
-    (child) =>
-      child?.coordinatedBy === task.id &&
-      !seen.has(child.id) &&
-      !isHiddenAgentTaskId(child.id) &&
-      isFamilyWorking(child, seen),
-  ).length;
+function workingSubtaskCount(task: Task, seen?: Set<string>): number {
+  const children = childrenByParent().get(task.id);
+  if (!children) return 0;
+  const visited = seen ?? new Set<string>();
+  visited.add(task.id);
+  return children.filter((child) => !visited.has(child.id) && isFamilyWorking(child, visited))
+    .length;
 }
 
 /**
