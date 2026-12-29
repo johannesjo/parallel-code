@@ -47,24 +47,6 @@ vi.mock('./core', async () => {
   return core.harness.moduleMock();
 });
 
-vi.mock('solid-js', () => {
-  function createSignal<T>(initial: T): [() => T, (v: T | ((prev: T) => T)) => void] {
-    let value = initial;
-    return [
-      () => value,
-      (v) => {
-        value = typeof v === 'function' ? (v as (prev: T) => T)(value) : v;
-      },
-    ];
-  }
-  return {
-    createSignal,
-    createEffect: vi.fn(),
-    createRoot: (fn: (dispose: () => void) => unknown) => fn(vi.fn()),
-    untrack: (fn: () => unknown) => fn(),
-  };
-});
-
 const {
   AGENT_HOOK_STALE_MS,
   agentPromptedAt,
@@ -772,7 +754,7 @@ describe('agentHookStatus', () => {
     expect(getAgentHookStatus('a1')).toMatchObject({ event: 'Interrupt', since: inferredSince });
   });
 
-  it('subscribes before requesting a snapshot and ignores a response after disposal', async () => {
+  function subscribe() {
     const calls: string[] = [];
     let deliver: ((value: unknown) => void) | undefined;
     let resolveSnapshot: ((value: unknown) => void) | undefined;
@@ -797,6 +779,33 @@ describe('agentHookStatus', () => {
     const stop = startAgentHookStatusListener();
     expect(calls).toEqual(['subscribe', 'snapshot']);
     expect(invoke).toHaveBeenCalledWith(IPC.AgentHookSnapshot);
+    return { stop, deliver, resolveSnapshot };
+  }
+
+  it('retires removed agents without discarding other agents from the startup snapshot', async () => {
+    const { stop, deliver, resolveSnapshot } = subscribe();
+    const other = observation({ agentId: 'a2' });
+    const old = observation({ agentId: 'removed' });
+    deliver?.(old);
+    expect(agentPromptedAt('removed')).toBe(old.at);
+    deliver?.({ ...old, kind: 'retired', sequence: ++sequence });
+    resolveSnapshot?.({ sequence: old.sequence, observations: [other, old] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getAgentHookStatus('a2')?.state).toBe('working');
+    expect(agentPromptedAt('removed')).toBe(0);
+    deliver?.(old);
+    expect(getAgentHookStatus('removed')).toBeNull();
+    const replacement = observation({ agentId: 'removed' });
+    deliver?.(replacement);
+    expect(getAgentHookStatus('removed')?.state).toBe('working');
+    deliver?.({ ...replacement, kind: 'retired', sequence: ++sequence });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(agentPromptedAt('removed')).toBe(0);
+    stop();
+  });
+
+  it('subscribes before requesting a snapshot and ignores a response after disposal', async () => {
+    const { stop, deliver, resolveSnapshot } = subscribe();
     const current = observation();
     deliver?.(current);
     expect(getAgentHookStatus('a1')).not.toBeNull();

@@ -54,24 +54,6 @@ vi.mock('./core', async () => {
   return core.harness.moduleMock();
 });
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('solid-js', () => {
-  function createSignal<T>(initial: T): [() => T, (v: T | ((prev: T) => T)) => void] {
-    let value = initial;
-    const setter = (v: T | ((prev: T) => T)) => {
-      value = typeof v === 'function' ? (v as (prev: T) => T)(value) : v;
-    };
-    return [() => value, setter];
-  }
-  return {
-    createSignal,
-    createEffect: vi.fn(),
-    createRoot: vi.fn(),
-    onMount: vi.fn(),
-    onCleanup: vi.fn(),
-    untrack: (fn: () => unknown) => fn(),
-    batch: (fn: () => unknown) => fn(),
-  };
-});
 
 import { applyAgentActivityObservation, noteAgentTerminalInput } from './agentHookStatus';
 import {

@@ -95,6 +95,7 @@ import {
   updateCustomAgent,
 } from './agents';
 import { store } from './core';
+import { agentPromptedAt, applyAgentHookEvent } from './agentHookStatus';
 import { isAgentSuspended } from './agent-suspend';
 
 const codexDef: AgentDefLike = {
@@ -139,6 +140,20 @@ describe('closeAgentInTask', () => {
       'agent-2': exitedAgent({ id: 'agent-2' }),
     };
     mockTasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1', 'agent-2'] } };
+  });
+
+  it('keeps the last prompt on exit but forgets it when the pane is removed', async () => {
+    applyAgentHookEvent({
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      event: 'UserPromptSubmit',
+      state: 'working',
+      at: 123,
+    });
+    markAgentExited('agent-1', { exit_code: 0, signal: null, last_output: [] });
+    expect(agentPromptedAt('agent-1')).toBe(123);
+    await closeAgentInTask('task-1', 'agent-1');
+    expect(agentPromptedAt('agent-1')).toBe(0);
   });
 
   it('drops chat view when the chat agent is closed, so the promoted terminal stays visible', async () => {

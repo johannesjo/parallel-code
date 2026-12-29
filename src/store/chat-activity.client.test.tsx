@@ -1,6 +1,7 @@
 // A task whose agent runs in the chat view sends no hook reports, so what the
 // board, the Activity card and the status tooltip say must come from the chat.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createEffect, createRoot } from 'solid-js';
 import { produce } from 'solid-js/store';
 import type { AgentChatState, ChatItem } from '../../electron/shared/agent-chat-types';
 import { activityLine } from './task-state';
@@ -110,6 +111,31 @@ describe('a chat task’s activity', () => {
       type: 'line',
       text: 'Working, for 5m',
     });
+  });
+
+  it('updates the reporting agent’s activity without refreshing unrelated cards', () => {
+    chatTask({ items: [reply] });
+    const other = { ...task, id: 'other', agentIds: ['b'] };
+    const chatLine = vi.fn();
+    const terminalLine = vi.fn();
+    const dispose = createRoot((dispose) => {
+      createEffect(() => chatLine(activityLine(task).text));
+      createEffect(() => terminalLine(activityLine(other).text));
+      return dispose;
+    });
+    onTestFinished(dispose);
+    applyAgentHookEvent({
+      agentId: 'b',
+      taskId: 'other',
+      state: 'done',
+      event: 'Stop',
+      lastAssistantMessage: 'Done',
+      at: Date.now(),
+    });
+    expect(terminalLine).toHaveBeenLastCalledWith('Done');
+    clearAgentHookStatus('b');
+    expect(terminalLine).toHaveBeenLastCalledWith('');
+    expect(chatLine).toHaveBeenCalledOnce();
   });
 
   it('still names the tool a terminal agent beside the chat is running', () => {

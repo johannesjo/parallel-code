@@ -6,6 +6,7 @@ import { store, setStore } from './core';
 import type { AgentDef } from '../ipc/types';
 import type { Agent, Task } from './types';
 import { refreshTaskStatus, clearAgentActivity, markAgentSpawned } from './taskStatus';
+import { forgetAgentPromptTime } from './agentHookStatus';
 import { saveState } from './persistence';
 import { refreshUsage, usageProviderForAgent } from './usage';
 import { assignFreshSessionId } from './session-ids';
@@ -135,6 +136,7 @@ export async function closeAgentInTask(taskId: string, agentId: string): Promise
       t.promptedAgentIds =
         promptedAgentIds && promptedAgentIds.length > 0 ? promptedAgentIds : undefined;
       delete s.agents[agentId];
+      forgetAgentPromptTime(agentId);
 
       const fallbackAgentId = t.agentIds[Math.min(idx, t.agentIds.length - 1)] ?? null;
       if (s.activeAgentId === agentId) {

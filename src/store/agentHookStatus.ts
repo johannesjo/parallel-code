@@ -1,4 +1,12 @@
-import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
+import {
+  batch,
+  createEffect,
+  createRoot,
+  createSignal,
+  getListener,
+  onCleanup,
+  untrack,
+} from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import {
   AGENT_HOOK_STALE_MS,
@@ -75,26 +83,33 @@ function isCodexAgent(agentId: string): boolean {
   return store.agents?.[agentId]?.def?.command?.split('/').pop() === 'codex';
 }
 
-const [statuses, setStatuses] = createSignal<ReadonlyMap<string, AgentHookStatus>>(new Map());
+const statuses = new Map<string, AgentHookStatus>();
+// Only mounted readers need a signal. A permanent Solid store keeps a tracking
+// node even after a key is deleted, and each new agent has a different ID.
+const watchers = new Map<string, ReturnType<typeof createStatusWatcher>>();
+
+function createStatusWatcher(agentId: string) {
+  const [read, write] = createSignal(statuses.get(agentId));
+  return { read, write, readers: 0 };
+}
+
+function writeStatus(agentId: string, status: AgentHookStatus | undefined): void {
+  if (status) statuses.set(agentId, status);
+  else statuses.delete(agentId);
+  watchers.get(agentId)?.write(status);
+}
+
 const staleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const interruptTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const promptTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const suppressToolEventsUntil = new Map<string, number>();
 // Outlives the status, which every prompt sent and every exit clears.
 const promptedAt = new Map<string, number>();
-// Retain retirement sequences so an in-flight snapshot cannot revive an exit.
+// Includes retirements until the startup snapshot can no longer revive an exit.
 const observationSequences = new Map<string, number>();
 /** Agents whose running launch has hooks that report each submitted prompt. */
 const promptReporters = new Set<string>();
 let snapshotSequence = -1;
-
-function updateStatuses(mutate: (next: Map<string, AgentHookStatus>) => void): void {
-  setStatuses((prev) => {
-    const next = new Map(prev);
-    mutate(next);
-    return next;
-  });
-}
 
 function clearTimer(timers: Map<string, ReturnType<typeof setTimeout>>, agentId: string): void {
   const timer = timers.get(agentId);
@@ -104,7 +119,7 @@ function clearTimer(timers: Map<string, ReturnType<typeof setTimeout>>, agentId:
 }
 
 function setStatus(agentId: string, status: AgentHookStatus): void {
-  updateStatuses((next) => next.set(agentId, status));
+  writeStatus(agentId, status);
   clearTimer(staleTimers, agentId);
   // Only `working` can go stale: a working agent keeps firing hooks, so long
   // silence means the stream was lost. A waiting agent is silent by design
@@ -113,14 +128,14 @@ function setStatus(agentId: string, status: AgentHookStatus): void {
   if (status.state !== 'working') return;
   const remaining = status.updatedAt + AGENT_HOOK_STALE_MS - Date.now();
   if (remaining <= 0) {
-    updateStatuses((next) => next.delete(agentId));
+    writeStatus(agentId, undefined);
     return;
   }
   staleTimers.set(
     agentId,
     setTimeout(() => {
       staleTimers.delete(agentId);
-      updateStatuses((next) => next.delete(agentId));
+      writeStatus(agentId, undefined);
     }, remaining),
   );
 }
@@ -140,7 +155,7 @@ export function applyAgentHookEvent(event: AgentHookEventPayload): boolean {
   // Any real event during the settle window means the keypress was not an interrupt.
   clearTimer(interruptTimers, event.agentId);
   if (isSuppressedToolEvent(event)) return false;
-  const prev = statuses().get(event.agentId);
+  const prev = statuses.get(event.agentId);
   const reduced = transitionAgentHookStatus(prev, event);
   if (reduced === prev) return false;
   setHookStatus(event, reduced);
@@ -153,7 +168,7 @@ function setHookStatus(
   status: ReducedAgentHookStatus,
   source: 'hook' | 'terminal' = 'hook',
 ): void {
-  const prev = statuses().get(event.agentId);
+  const prev = statuses.get(event.agentId);
   const sameState = prev?.state === event.state;
   const finished = event.event === 'Stop' || event.event === 'StopFailure';
   // A reported interrupt ends the turn like an inferred one, so its stragglers are dropped too.
@@ -184,8 +199,10 @@ export function applyAgentActivityObservation(observation: AgentActivityObservat
   observationSequences.set(observation.agentId, observation.sequence);
   if (observation.reportsPrompts) promptReporters.add(observation.agentId);
   else promptReporters.delete(observation.agentId);
-  const prev = statuses().get(observation.agentId);
+  const prev = statuses.get(observation.agentId);
   if (observation.kind !== 'hook' && observation.kind !== 'terminal') {
+    if (observation.kind === 'retired' && !store.agents[observation.agentId])
+      forgetAgentPromptTime(observation.agentId);
     clearAgentHookStatus(observation.agentId);
     return;
   }
@@ -212,7 +229,7 @@ export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): voi
   if (snapshot.sequence <= snapshotSequence) return;
   for (const observation of snapshot.observations) applyAgentActivityObservation(observation);
   const present = new Set(snapshot.observations.map((observation) => observation.agentId));
-  for (const agentId of new Set([...statuses().keys(), ...observationSequences.keys()])) {
+  for (const agentId of new Set([...statuses.keys(), ...observationSequences.keys()])) {
     if (!present.has(agentId) && (observationSequences.get(agentId) ?? -1) <= snapshot.sequence) {
       clearAgentHookStatus(agentId);
       observationSequences.delete(agentId);
@@ -241,7 +258,7 @@ export function noteAgentTerminalInput(
   data: string,
   readScreen: () => string,
 ): void {
-  const current = statuses().get(agentId);
+  const current = statuses.get(agentId);
   if (!current) return;
   if (current.state === 'working' && !current.background && (data === ESC || data === CTRL_C)) {
     // Codex reports an interrupt itself, so there is nothing to guess from the key.
@@ -272,7 +289,7 @@ export function noteAgentTerminalInput(
  * hook event replaces this inference; if none arrives, the previous state returns.
  */
 export function noteAgentPromptSent(agentId: string): void {
-  const previous = statuses().get(agentId);
+  const previous = statuses.get(agentId);
   if (previous?.state !== 'done') return;
   const now = Date.now();
   const sent: AgentHookStatus = {
@@ -290,7 +307,7 @@ export function noteAgentPromptSent(agentId: string): void {
     agentId,
     setTimeout(() => {
       promptTimers.delete(agentId);
-      if (statuses().get(agentId) !== sent) return;
+      if (statuses.get(agentId) !== sent) return;
       setStatus(agentId, { ...previous, unread: false });
     }, PROMPT_CONFIRM_MS),
   );
@@ -304,7 +321,7 @@ function scheduleInterrupt(agentId: string, baseline: number): void {
     agentId,
     setTimeout(() => {
       interruptTimers.delete(agentId);
-      const latest = statuses().get(agentId);
+      const latest = statuses.get(agentId);
       if (latest?.state !== 'working' || latest.updatedAt !== baseline) return;
       const now = Date.now();
       suppressToolEventsUntil.set(agentId, now + INTERRUPT_SUPPRESS_MS);
@@ -327,8 +344,23 @@ export function agentPromptedAt(agentId: string): number {
   return promptedAt.get(agentId) ?? 0;
 }
 
+/** A stopped pane still needs its prompt time for the merged-task check. */
+export function forgetAgentPromptTime(agentId: string): void {
+  promptedAt.delete(agentId);
+}
+
 export function getAgentHookStatus(agentId: string): AgentHookStatus | null {
-  return statuses().get(agentId) ?? null;
+  if (!getListener()) return statuses.get(agentId) ?? null;
+  let watcher = watchers.get(agentId);
+  if (!watcher) {
+    watcher = createStatusWatcher(agentId);
+    watchers.set(agentId, watcher);
+  }
+  watcher.readers++;
+  onCleanup(() => {
+    if (--watcher.readers === 0) watchers.delete(agentId);
+  });
+  return watcher.read() ?? null;
 }
 
 export function getAgentActivitySubject(agentId: string): string {
@@ -371,8 +403,7 @@ export function clearAgentHookStatus(agentId: string): void {
   clearTimer(interruptTimers, agentId);
   clearTimer(promptTimers, agentId);
   suppressToolEventsUntil.delete(agentId);
-  if (!statuses().has(agentId)) return;
-  updateStatuses((next) => next.delete(agentId));
+  writeStatus(agentId, undefined);
 }
 
 const STATE_RANK: Record<AgentHookStatusState, number> = { waiting: 0, working: 1, done: 2 };
@@ -381,10 +412,9 @@ const STATE_RANK: Record<AgentHookStatusState, number> = { waiting: 0, working: 
 export function getTaskAgentHookStatus(taskId: string): TaskAgentHookStatus | null {
   const task = store.tasks[taskId];
   if (!task) return null;
-  const all = statuses();
   let best: TaskAgentHookStatus | null = null;
   for (const agentId of task.agentIds) {
-    const status = all.get(agentId);
+    const status = getAgentHookStatus(agentId);
     if (!status) continue;
     const outranks =
       best === null ||
@@ -398,20 +428,16 @@ export function getTaskAgentHookStatus(taskId: string): TaskAgentHookStatus | nu
 export function isTaskUnread(taskId: string): boolean {
   const task = store.tasks[taskId];
   if (!task) return false;
-  const all = statuses();
-  return task.agentIds.some((agentId) => all.get(agentId)?.unread === true);
+  return task.agentIds.some((agentId) => getAgentHookStatus(agentId)?.unread === true);
 }
 
 export function markTaskRead(taskId: string): void {
   const task = store.tasks[taskId];
   if (!task) return;
-  const all = statuses();
-  const unread = task.agentIds.filter((agentId) => all.get(agentId)?.unread === true);
-  if (unread.length === 0) return;
-  updateStatuses((next) => {
-    for (const agentId of unread) {
-      const status = next.get(agentId);
-      if (status) next.set(agentId, { ...status, unread: false });
+  batch(() => {
+    for (const agentId of task.agentIds) {
+      const status = statuses.get(agentId);
+      if (status?.unread) writeStatus(agentId, { ...status, unread: false });
     }
   });
 }
@@ -419,13 +445,21 @@ export function markTaskRead(taskId: string): void {
 /** Subscribe to hook events from the main process; returns the unsubscribe. */
 export function startAgentHookStatusListener(): () => void {
   let disposed = false;
-  // eslint-disable-next-line solid/reactivity -- IPC callback is not a reactive context; it writes our own signal
   const off = window.electron.ipcRenderer.on(IPC.AgentHookEvent, (data: unknown) => {
-    if (isAgentActivityObservation(data)) applyAgentActivityObservation(data);
+    if (!isAgentActivityObservation(data)) return;
+    applyAgentActivityObservation(data);
+    if (data.kind !== 'retired') return;
+    const { agentId, sequence } = data;
+    // Main sends one ordered stream. Once its startup snapshot has settled,
+    // a single watermark rejects late events without keeping every retired ID.
+    void snapshotReady.then(() => {
+      if (disposed || observationSequences.get(agentId) !== sequence) return;
+      snapshotSequence = Math.max(snapshotSequence, sequence);
+      observationSequences.delete(agentId);
+    });
   });
   // Subscribe first: a response may be older than events received during its read.
-  void invoke<unknown>(IPC.AgentHookSnapshot)
-    // eslint-disable-next-line solid/reactivity -- asynchronous IPC response writes our own signal
+  const snapshotReady = invoke<unknown>(IPC.AgentHookSnapshot)
     .then((snapshot) => {
       if (!disposed && isAgentActivitySnapshot(snapshot)) applyAgentActivitySnapshot(snapshot);
     })

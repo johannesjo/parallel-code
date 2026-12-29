@@ -81,7 +81,7 @@ import {
   isAgentIdle,
   rescheduleTaskStatusPolling,
 } from './taskStatus';
-import { agentReportsPrompts, getAgentHookStatus } from './agentHookStatus';
+import { agentReportsPrompts, forgetAgentPromptTime, getAgentHookStatus } from './agentHookStatus';
 import { forgetCheckCardRuns } from './card-checks';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
@@ -247,6 +247,7 @@ function removeTaskDraftEntries(
 
   for (const agentId of agentIds) {
     delete s.agents[agentId];
+    forgetAgentPromptTime(agentId);
   }
 }
 
@@ -1637,6 +1638,7 @@ export async function collapseTask(taskId: string, snoozedUntil?: number): Promi
       // Clean up agent entries
       for (const agentId of agentIds) {
         delete s.agents[agentId];
+        forgetAgentPromptTime(agentId);
       }
 
       // Switch active task to neighbor
