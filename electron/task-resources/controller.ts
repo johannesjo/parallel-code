@@ -60,9 +60,9 @@ export function launchAtTaskPriority(command: string, args: string[]): TaskLaunc
 }
 
 /**
- * Splits the CPU evenly between busy tasks and bounds the memory they use on Linux,
- * and lowers their priority on macOS and Windows. Either way, everything else on the
- * computer goes first.
+ * Splits the CPU evenly between busy tasks and bounds the CPU and memory they use on
+ * Linux, and lowers their priority on macOS and Windows. Either way, everything else on
+ * the computer goes first.
  */
 export class TaskResources {
   onOutOfMemory?: (taskGroup: string) => void;

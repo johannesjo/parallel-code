@@ -100,6 +100,9 @@ describe('the task group of hooks', () => {
       pushing.pid,
       expect.any(Number),
     ]);
+    // Or hooks in several checkouts would share the limits of one task.
+    const checkouts = new Set(track.mock.calls.map(([, taskGroup]) => taskGroup));
+    expect([...checkouts]).toEqual([path.basename(cwd)]);
   });
 
   it('leaves the reads behind the app window alone', async () => {

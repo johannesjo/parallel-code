@@ -21,7 +21,7 @@ export interface TaskGroupEvents {
 }
 
 // The weight systemd gives its own background.slice. The app and the user's other
-// programs have 100, so tasks still get every idle core but never crowd them out.
+// programs have 100, so they come first on a core that tasks want as well.
 const TASKS_WEIGHT = 30;
 
 // systemd owns the scope. Its delegated child "tasks" is ours and holds a cgroup for
@@ -162,7 +162,8 @@ function taskGroupOf(
 
 // Move parents first. A fork after its parent's move stays in the same task.
 // Enumerating the app's cgroups after each wave finds earlier forks, including
-// children created by non-leader threads. Leave separately managed cgroups alone.
+// children created by non-leader threads. Leave separately managed cgroups alone:
+// task-cgroups.ts takes back the programs that asked for one.
 function moveTrees(
   roots: ReadonlyMap<number, TaskRoot>,
   appGroups: ReadonlySet<string | undefined>,

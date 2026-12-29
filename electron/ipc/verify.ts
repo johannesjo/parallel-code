@@ -11,7 +11,8 @@ import { stripAnsi } from '../shared/prompt-detect.js';
 import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../shared/verification-run.js';
 import type { VerificationRun, VerificationRunStatus } from './shared-types.js';
 
-export const VERIFY_TIMEOUT_MS = 10 * 60_000;
+/** Enough for a heavy test suite, which the CPU limit for one task can make twice as slow. */
+export const VERIFY_TIMEOUT_MS = 20 * 60_000;
 /** Ten tasks must not run ten test suites at once; extra runs wait in FIFO order. */
 export const VERIFY_MAX_CONCURRENT = 2;
 export const VERIFY_OUTPUT_TAIL_CHARS = 32 * 1024;

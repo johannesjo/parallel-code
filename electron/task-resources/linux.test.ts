@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
-import { totalmem } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { IPty } from 'node-pty';
@@ -16,8 +16,13 @@ vi.mock('node:os', { spy: true });
 const MB = 1024 ** 2;
 const membership = (pid: number | undefined) =>
   readFileSync(`/proc/${pid}/cgroup`, 'utf8').match(/^0::(.*)$/m)?.[1] ?? '';
+/** The group of the whole task that an agent, a terminal, or what they started belongs to. */
+const taskOf = (pid: number | undefined) => dirname(membership(pid));
 const readGroup = (group: string, file: string) =>
   readFileSync(`/sys/fs/cgroup${group}/${file}`, 'utf8').trim();
+
+const cpuTime = (group: string) =>
+  Number(readGroup(group, 'cpu.stat').match(/^usage_usec (\d+)/)?.[1]);
 
 const events = () => ({ onStop: vi.fn(), onOutOfMemory: vi.fn() });
 
@@ -48,6 +53,19 @@ async function firstLine({ stdout }: ChildProcess): Promise<string> {
   if (!stdout) throw new Error('Expected a process with output');
   const [line] = await once(createInterface({ input: stdout }), 'line');
   return line;
+}
+
+/** Makes the call that Chromium and Electron make while they start. */
+async function moveToOwnScope(pid: number): Promise<string> {
+  const manager = 'org.freedesktop.systemd1';
+  const unit = `app-parallel-code-test-${pid}.scope`;
+  execFileSync('busctl', [
+    ...['--user', 'call', manager, '/org/freedesktop/systemd1', `${manager}.Manager`],
+    ...['StartTransientUnit', 'ssa(sv)a(sa(sv))', unit],
+    ...['replace', '1', 'PIDs', 'au', '1', String(pid), '0'],
+  ]);
+  await vi.waitFor(() => expect(membership(pid).split('/').pop()).toBe(unit), { interval: 5 });
+  return membership(pid);
 }
 
 afterEach(() => {
@@ -119,10 +137,10 @@ describe.skipIf(process.env.RUN_TASK_GROUPS_TEST !== '1')('real Linux task group
     groups.adopt(new Map([[other.pid, 'two']]));
 
     const group = membership(tree.pid);
-    expect(group).toMatch(/\/parallel-code-tasks-.*\.scope\/tasks\/task-one$/);
+    expect(group).toMatch(/\/parallel-code-tasks-.*\.scope\/tasks\/task-one\/agents$/);
     expect(membership(terminal.pid)).toBe(group);
     expect(membership(grandchild)).toBe(group);
-    expect(membership(other.pid)).toBe(group.replace(/one$/, 'two'));
+    expect(membership(other.pid)).toBe(group.replace('task-one', 'task-two'));
     expect(membership(unrelated.pid)).toBe(original);
     expect(membership(process.pid)).toBe(original);
 
@@ -149,7 +167,7 @@ describe.skipIf(process.env.RUN_TASK_GROUPS_TEST !== '1')('real Linux task group
       expect(stat?.ppid).not.toBe(task.pid);
 
       (early ?? (await openGroups())).adopt(new Map([[task.pid, 'task']]));
-      expect(membership(task.pid)).toMatch(/\/task-task$/);
+      expect(membership(task.pid)).toMatch(/\/task-task\/agents$/);
       expect(membership(worker)).toBe(membership(task.pid));
     },
   );
@@ -166,7 +184,7 @@ ctypes.CDLL(None).pthread_exit(None)`;
     await firstLine(task);
     await new Promise((resolve) => setTimeout(resolve, 500));
     groups.adopt(new Map([[task.pid, 'task']]));
-    expect(membership(task.pid)).toMatch(/\/task-task$/);
+    expect(membership(task.pid)).toMatch(/\/task-task\/agents$/);
   });
 
   it('gives a small task as much CPU as a heavy one', async () => {
@@ -179,16 +197,54 @@ ctypes.CDLL(None).pthread_exit(None)`;
       ]);
     const tasks = [loops(4), loops(1)];
     groups.adopt(new Map(tasks.map(({ pid }, i) => [pid, `task-${i}`])));
-    const used = () =>
-      tasks.map(({ pid }) =>
-        Number(readGroup(membership(pid), 'cpu.stat').match(/^usage_usec (\d+)/)?.[1]),
-      );
+    const used = () => tasks.map(({ pid }) => cpuTime(taskOf(pid)));
     const before = used();
     await new Promise((resolve) => setTimeout(resolve, 2000));
     const [heavy, light] = used().map((value, i) => value - before[i]);
     const share = light / (heavy + light);
     expect(share).toBeGreaterThan(0.4);
     expect(share).toBeLessThan(0.6);
+  });
+
+  // Takes the 4 cores for the work, one for the agent, and one to spare.
+  it.skipIf(availableParallelism() < 6)(
+    'limits the work of a task, but does not slow its agent down with it',
+    async () => {
+      // As on a computer with 8 cores, where the work of one task may use 4 of them.
+      vi.mocked(availableParallelism).mockReturnValue(8);
+      cleanups.push(() => vi.mocked(availableParallelism).mockReset());
+      const groups = await openGroups();
+      const loop = 'while :; do :; done';
+      const loops = `(${loop}) & `.repeat(6);
+      const agent = launch('/bin/sh', ['-c', `${loops} echo started; read -r go; ${loop}`]);
+      await firstLine(agent);
+      groups.adopt(new Map([[agent.pid, 'task']]));
+      const parts = [membership(agent.pid), `${taskOf(agent.pid)}/work`];
+      await vi.waitFor(
+        () => expect(readGroup(parts[0], 'cgroup.procs')).toBe(String(agent.pid)),
+        3000,
+      );
+      agent.stdin.write('go\n');
+      const before = parts.map(cpuTime);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const [ofAgent, ofWork] = parts.map((part, i) => (cpuTime(part) - before[i]) / 2_000_000);
+      expect(ofAgent).toBeGreaterThan(0.8);
+      // Not more, because on a busy computer the work doesn't get all it may use.
+      expect(ofWork).toBeGreaterThan(1);
+      expect(ofWork).toBeLessThan(4.5);
+    },
+  );
+
+  it('takes back a browser that moved itself out of its task', async () => {
+    const groups = await openGroups();
+    const script = 'sh -c "sleep 30; :" browser --headless & echo "$!"; wait';
+    const agent = launch('/bin/sh', ['-c', script]);
+    const browser = Number(await firstLine(agent));
+    const scope = await moveToOwnScope(browser);
+    groups.adopt(new Map([[agent.pid, 'task']]));
+    expect(membership(browser)).toBe(scope);
+    await vi.waitFor(() => expect(membership(browser)).toBe(`${taskOf(agent.pid)}/work`), 3000);
+    await vi.waitFor(() => expect(existsSync(`/sys/fs/cgroup${scope}`)).toBe(false), 3000);
   });
 
   it('stops only the process that uses too much memory, and says whose it was', async () => {
@@ -211,10 +267,11 @@ ctypes.CDLL(None).pthread_exit(None)`;
       ]),
     );
     const group = membership(heavy.pid);
-    expect(readGroup(group, 'memory.max')).toBe(String(200 * MB));
-    expect(readGroup(group, 'memory.swap.max')).toBe(String(40 * MB));
-    expect(readGroup(dirname(group), 'memory.max')).toBe(String(320 * MB));
-    expect(readGroup(dirname(group), 'memory.swap.max')).toBe(String(80 * MB));
+    const task = taskOf(heavy.pid);
+    expect(readGroup(task, 'memory.max')).toBe(String(200 * MB));
+    expect(readGroup(task, 'memory.swap.max')).toBe(String(40 * MB));
+    expect(readGroup(dirname(task), 'memory.max')).toBe(String(320 * MB));
+    expect(readGroup(dirname(task), 'memory.swap.max')).toBe(String(80 * MB));
 
     heavy.stdin.write('go\n');
     const status = await firstLine(heavy);
@@ -250,7 +307,7 @@ ctypes.CDLL(None).pthread_exit(None)`;
     groups.adopt(new Map([[agent.pid, 'task']]));
     const lines = createInterface({ input: agent.stdout })[Symbol.asyncIterator]();
     const worker = Number((await lines.next()).value);
-    expect(membership(worker)).toBe(membership(agent.pid));
+    expect(taskOf(worker)).toBe(taskOf(agent.pid));
     const score = (pid: number) => readFileSync(`/proc/${pid}/oom_score_adj`, 'utf8').trim();
     await vi.waitFor(() => expect(score(worker)).toBe('1000'), 3000);
     expect(score(agent.pid)).toBe(score(process.pid));
@@ -276,14 +333,17 @@ ctypes.CDLL(None).pthread_exit(None)`;
     const survivor = launch('/bin/sleep', ['30']);
     resources.track(survivor.pid, 'task');
     const group = membership(survivor.pid);
-    expect(group).toMatch(/\/tasks\/task-task$/);
+    expect(group).toMatch(/\/tasks\/task-task\/agents$/);
 
     keeper.kill('SIGKILL');
     await once(keeper, 'close');
     expect(membership(survivor.pid)).toBe(group);
     const next = launch('/bin/sleep', ['30']);
     resources.track(next.pid, 'task');
-    await vi.waitFor(() => expect(membership(next.pid)).toMatch(/\/tasks\/task-task$/), 5000);
+    await vi.waitFor(
+      () => expect(membership(next.pid)).toMatch(/\/tasks\/task-task\/agents$/),
+      5000,
+    );
     expect(membership(next.pid)).not.toBe(group);
   });
 
@@ -291,15 +351,7 @@ ctypes.CDLL(None).pthread_exit(None)`;
   it('still groups tasks after Electron moved the app to its own scope', async () => {
     const early = launch('/bin/sleep', ['30']);
     const groups = await openGroups();
-    const original = membership(process.pid);
-    // The call Chromium makes while it starts.
-    const manager = 'org.freedesktop.systemd1';
-    execFileSync('busctl', [
-      ...['--user', 'call', manager, '/org/freedesktop/systemd1', `${manager}.Manager`],
-      ...['StartTransientUnit', 'ssa(sv)a(sa(sv))', `app-parallel-code-test-${process.pid}.scope`],
-      ...['replace', '1', 'PIDs', 'au', '1', String(process.pid), '0'],
-    ]);
-    await vi.waitFor(() => expect(membership(process.pid)).not.toBe(original));
+    await moveToOwnScope(process.pid);
     const late = launch('/bin/sleep', ['30']);
     groups.adopt(
       new Map([
@@ -307,7 +359,7 @@ ctypes.CDLL(None).pthread_exit(None)`;
         [late.pid, 'late'],
       ]),
     );
-    expect(membership(early.pid)).toMatch(/\/tasks\/task-early$/);
-    expect(membership(late.pid)).toMatch(/\/tasks\/task-late$/);
+    expect(membership(early.pid)).toMatch(/\/tasks\/task-early\/agents$/);
+    expect(membership(late.pid)).toMatch(/\/tasks\/task-late\/agents$/);
   });
 });

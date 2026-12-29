@@ -16,7 +16,7 @@ interface AgentDef {
   prompt_ready_delay_ms?: number;
 }
 
-const DEFAULT_AGENTS: AgentDef[] = [
+export const DEFAULT_AGENTS: AgentDef[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',

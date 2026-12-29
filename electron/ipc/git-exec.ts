@@ -74,12 +74,15 @@ function prepare<O>(cmd: string, args: string[], options: O): [string[], O | obj
 /** Git commands that run the project's hooks, which can be as heavy as its whole test suite. */
 const RUNS_HOOKS = /^(checkout|commit|merge|push|rebase|worktree add)( |$)/;
 
-/** As part of the app, hooks would go ahead of every task and could use all the memory. */
-function trackHooks(cmd: string, args: string[], child: ChildProcess | undefined): void {
-  if (!child || cmd !== 'git') return;
+/**
+ * As part of the app, hooks would go ahead of every task and could use all the memory. Those
+ * of each checkout get the limits of a task, so that hooks in several don't share them.
+ */
+function trackHooks(args: string[], cwd: string | undefined, child?: ChildProcess): void {
   // A document's commit sets options before the command: `-c user.name=… commit`.
   const command = args.findIndex((arg, i) => !arg.startsWith('-') && args[i - 1] !== '-c');
-  if (RUNS_HOOKS.test(args.slice(command).join(' '))) trackTaskChild(child);
+  if (child && RUNS_HOOKS.test(args.slice(command).join(' ')))
+    trackTaskChild(child, cwd && path.basename(cwd));
 }
 
 /** Run a command (git or any other `execFile` invocation); see `prepare`. */
@@ -95,7 +98,7 @@ export const exec: typeof _exec = ((cmd: string, args: string[], options?: unkno
     cmd,
     ...prepared,
   );
-  trackHooks(cmd, args, running.child);
+  if (cmd === 'git') trackHooks(args, cwdOf(options), running.child);
   return running;
 }) as typeof _exec;
 
@@ -114,7 +117,7 @@ export const execFileSync: typeof _execFileSync = ((
 export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
   const [finalArgs, finalOptions] = prepare('git', args, options);
   const child = spawn('git', finalArgs, finalOptions);
-  trackHooks('git', args, child);
+  trackHooks(args, cwdOf(options), child);
   return child;
 }
 
@@ -124,7 +127,7 @@ export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB
 export const NO_HOOKS: readonly string[] = ['-c', `core.hooksPath=${os.devNull}`];
 
 /** Longer than a commit hook should take, but one that hangs must not hold up a repository for good. */
-const GIT_TIMEOUT_MS = 10 * 60_000;
+const GIT_TIMEOUT_MS = 20 * 60_000;
 const KILL_GRACE_MS = 3_000;
 const GONE_POLL_MS = 25;
 /** How long a git that runs may hold a lock it has not written to yet. */
