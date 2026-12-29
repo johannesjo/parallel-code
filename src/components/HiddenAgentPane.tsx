@@ -90,8 +90,8 @@ function AgentTask(props: {
       <div class="docws-agent-prompt" onClick={() => setTaskFocusedPanel(props.task.id, 'prompt')}>
         <CardsAbovePrompt chatPlace={cardsPlace()}>{props.beforePrompt}</CardsAbovePrompt>
         {/* In chat view Project chat's own composer takes prompts, as in a task panel.
-            Other agents keep this box: a document workspace queues instructions for a
-            busy agent, and only this box sends them once the agent is free. */}
+            Other agents keep this box for typed prompts; a queued first prompt is sent by
+            the chat itself. */}
         <Show when={!(isKanbanAgentTaskId(props.task.id) && taskUsesAgentChat(props.task))}>
           <Show when={resumed() && props.task.initialPrompt}>
             <div class="docws-muted">

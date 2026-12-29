@@ -33,9 +33,14 @@ export function shouldRendererAutoSendInitialPrompt(params: {
   /** The prompt was written to the agent before an app restart but its echo
    *  was never confirmed; sending again would duplicate it in the resumed session. */
   deliveredBeforeRestart?: boolean;
+  /** The chat sends the queued prompt itself, emptying the draft it shares with the terminal
+   *  prompt box. Filling that box as well would put the sent text back in the chat's composer. */
+  inChatView?: boolean;
 }): boolean {
   const initialPrompt = params.initialPrompt?.trim();
-  return Boolean(initialPrompt && !params.coordinatedBy && !params.deliveredBeforeRestart);
+  return Boolean(
+    initialPrompt && !params.coordinatedBy && !params.deliveredBeforeRestart && !params.inChatView,
+  );
 }
 
 export type AutoSendVerifyOutcome = 'deliver' | 'retry' | 'giveup' | 'aborted';

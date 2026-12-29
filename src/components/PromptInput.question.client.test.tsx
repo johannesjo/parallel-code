@@ -11,7 +11,8 @@ import {
   isAgentAskingQuestion,
   markAgentOutput,
 } from '../store/taskStatus';
-import { setTaskTerminalInputPending } from '../store/task-input';
+import { setTaskPromptDraft, setTaskTerminalInputPending } from '../store/task-input';
+import { AgentChatView } from './AgentChatView';
 import { PromptInput } from './PromptInput';
 
 const taskId = 'task';
@@ -468,4 +469,61 @@ it('keeps an identical instruction queued for a fresh launch when the old Enter 
   expect(writes()).toEqual([...delivery, ...delivery]);
   expect(store.tasks[taskId].promptHistory?.map((row) => row.text)).toEqual(['run checks']);
   expect(input.value).toBe('');
+});
+
+// The hidden box shares its draft with the chat's composer, so filling it again would leave
+// the prompt there although the agent has it.
+it('leaves the first prompt to the chat, which empties the draft while sending it', () => {
+  setStore('tasks', taskId, {
+    mainAgentView: 'chat',
+    initialPrompt: 'Fix the tests',
+    promptDraft: 'Fix the tests',
+  });
+  mount();
+  // As AgentChatView does before it sends, with the prompt still queued until the receipt.
+  setTaskPromptDraft(taskId, '');
+  expect(store.tasks[taskId]?.promptDraft).toBeUndefined();
+});
+
+it('takes over a first prompt the chat could not send once the task is in terminal view', () => {
+  setStore('tasks', taskId, { mainAgentView: 'chat', initialPrompt: 'Fix the tests' });
+  const { input } = mount();
+  expect(input.value).toBe('');
+  setStore('tasks', taskId, 'mainAgentView', 'terminal');
+  expect(input.value).toBe('Fix the tests');
+});
+
+// A task panel builds both, and shows only the chat.
+it('empties the composer of the chat once the first prompt is sent', async () => {
+  vi.stubGlobal('electron', { ipcRenderer: { invoke, on: () => () => undefined } });
+  setStore('tasks', taskId, {
+    mainAgentView: 'chat',
+    initialPrompt: 'Fix the tests',
+    promptedAgentIds: undefined,
+  });
+  setStore('agents', agentId, 'chatState', { status: 'ready', items: [], requests: [] });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const task = store.tasks[taskId];
+  dispose = render(
+    () => (
+      <>
+        <PromptInput
+          taskId={taskId}
+          taskName="Task"
+          agentId={agentId}
+          initialPrompt={task.initialPrompt}
+        />
+        <AgentChatView task={task} agentId={agentId} active />
+      </>
+    ),
+    host,
+  );
+  await vi.advanceTimersByTimeAsync(1_000);
+  const sent = invoke.mock.calls
+    .filter(([channel, args]) => channel === IPC.AgentChat && args?.action === 'send')
+    .map(([, args]) => args?.text);
+  expect(sent).toEqual([expect.stringContaining('Fix the tests')]);
+  expect(task.initialPrompt).toBeUndefined();
+  expect(host.querySelector<HTMLTextAreaElement>('.codex-chat textarea')?.value).toBe('');
 });

@@ -234,6 +234,7 @@ export function PromptInput(props: PromptInputProps) {
         coordinatedBy: props.coordinatedBy,
         initialPrompt: props.initialPrompt,
         deliveredBeforeRestart: deliveredBeforeRestart(),
+        inChatView: taskUsesAgentChat(store.tasks[props.taskId]),
       })
     ) {
       return;
@@ -274,11 +275,10 @@ export function PromptInput(props: PromptInputProps) {
     let pendingSendTimer: ReturnType<typeof setTimeout> | undefined;
     let lastRawTail = '';
     let lastNormalized = '';
-    // Start stableSince at 0, not Date.now().  Quiescence requires visible
-    // content — agents that emit only escape sequences initially (e.g. Copilot
-    // CLI entering alternate screen) must not trigger a send before anything
-    // meaningful appears.  stableSince is set when the first non-empty
-    // normalizeForComparison result is seen and stays updated from there.
+    // Start stableSince at 0, not Date.now().  Quiescence requires visible content — agents
+    // that emit only escape sequences initially (e.g. Copilot CLI entering alternate screen)
+    // must not trigger a send before anything meaningful appears.  stableSince is set when the
+    // first non-empty normalizeForComparison result is seen and stays updated from there.
     let stableSince = 0;
     let cancelled = false;
     // Counts consecutive stability-check failures where the prompt was visible

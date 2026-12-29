@@ -409,6 +409,30 @@ describe('Codex chat view', () => {
     expect(mocks.sendPrompt).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the queued first prompt when the chat cannot start, and sends it on reconnect', async () => {
+    setStore('tasks', 'task-1', { initialPrompt: 'Original request', promptDraft: undefined });
+    mocks.invoke.mockRejectedValueOnce(new Error('Not signed in'));
+
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() =>
+      expect(container.querySelector('.codex-chat-error')?.textContent ?? '').toContain(
+        'Not signed in',
+      ),
+    );
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(task().promptDraft).toBe('Original request');
+
+    container.querySelector<HTMLButtonElement>('.codex-chat-reconnect button')?.click();
+    await vi.waitFor(() =>
+      expect(mocks.sendPrompt).toHaveBeenCalledExactlyOnceWith(
+        'task-1',
+        'agent-1',
+        'Original request',
+      ),
+    );
+    expect(task().promptDraft).toBe('');
+  });
+
   it('leaves a user edited draft alone while the chat starts', async () => {
     setStore('tasks', 'task-1', 'initialPrompt', 'Original request');
     setStore('tasks', 'task-1', 'promptDraft', 'User edited draft');

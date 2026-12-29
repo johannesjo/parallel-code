@@ -88,8 +88,7 @@ describe('HiddenAgentPane', () => {
     expect(host.querySelector('.docws-agent-prompt .tray')).toBe(tray);
   });
 
-  // A document workspace queues an instruction for a busy agent, and only the
-  // terminal prompt box sends it once the agent is free.
+  // For typed prompts; a queued first prompt is sent by the chat itself.
   it('keeps the terminal prompt box for other agents in chat view', () => {
     mount(task('chat', 'doc-agent-proj'));
     expect(host.querySelector('.terminal-prompt')).not.toBeNull();

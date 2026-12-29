@@ -144,6 +144,16 @@ describe('shouldRendererAutoSendInitialPrompt', () => {
       }),
     ).toBe(false);
   });
+
+  it('leaves the prompt of a task in chat view to the chat', () => {
+    expect(
+      shouldRendererAutoSendInitialPrompt({
+        coordinatedBy: undefined,
+        initialPrompt: 'do the work',
+        inChatView: true,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('resolveAutoSendVerifyOutcome', () => {

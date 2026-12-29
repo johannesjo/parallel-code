@@ -257,25 +257,22 @@ export function AgentChatView(props: {
       let receipt = initialPromptReceipts.get(agentId);
       if (initialPrompt && (receipt || !draft || draft === initialPrompt.trim())) {
         setConnecting('sending-initial');
-        try {
-          if (!receipt) {
-            if (draft) setTaskPromptDraft(props.task.id, '');
-            receipt = sendPrompt(props.task.id, agentId, initialPrompt).finally(() => {
-              initialPromptReceipts.delete(agentId);
-            });
-            initialPromptReceipts.set(agentId, receipt);
-          }
-          await receipt;
-        } catch (error) {
-          // Keep the queue for a manual reconnect, and surface the text in an
-          // empty composer so a failed first send can also be retried by hand.
-          if (!disposed && store.tasks[props.task.id] && !props.task.promptDraft?.trim())
-            setTaskPromptDraft(props.task.id, initialPrompt);
-          throw error;
+        if (!receipt) {
+          if (draft) setTaskPromptDraft(props.task.id, '');
+          receipt = sendPrompt(props.task.id, agentId, initialPrompt).finally(() => {
+            initialPromptReceipts.delete(agentId);
+          });
+          initialPromptReceipts.set(agentId, receipt);
         }
+        await receipt;
       }
     } catch (error) {
-      if (!disposed) setConnectError(errMessage(error));
+      if (disposed) return;
+      // Keep the queue for a manual reconnect, and surface the text in an
+      // empty composer so a failed start or first send can also be retried by hand.
+      const queued = store.tasks[props.task.id]?.initialPrompt;
+      if (queued && !props.task.promptDraft?.trim()) setTaskPromptDraft(props.task.id, queued);
+      setConnectError(errMessage(error));
     } finally {
       setConnecting(undefined);
     }
