@@ -13,6 +13,8 @@ export interface RemoteTransportOptions {
   > | null;
   /** Container agents on macOS reach the host only through a wide bind. */
   needsWideBind: (dockerMode: boolean) => boolean;
+  /** A terminal can already hold a token before its PTY is visible to hasCanvasAgents. */
+  hasPendingCanvasSpawn: () => boolean;
   /** A running agent or delegated task still needs the wide bind. */
   wideBindInUse: () => boolean;
   rememberedDevicesPath: () => string;
@@ -122,11 +124,14 @@ export function createRemoteTransport(opts: RemoteTransportOptions): RemoteTrans
       await stopIfIdle();
     }
   }
+  function canvasInUse(current: RemoteServerHandle): boolean {
+    return opts.hasPendingCanvasSpawn() || current.hasCanvasAgents();
+  }
   /** An MCP-only server has no reason to run once neither a coordinator nor a canvas agent needs it. */
   async function stopIfIdle(): Promise<void> {
     const current = server;
     if (rebinding || !current) return;
-    if (opts.coordinator()?.hasActiveCoordinator() || current.hasCanvasAgents()) return;
+    if (opts.coordinator()?.hasActiveCoordinator() || canvasInUse(current)) return;
     if (!pendingStop && !(startedForMcp && !requestedManually)) return;
     const forgetDevices = pendingStop;
     server = null;
@@ -224,7 +229,7 @@ export function createRemoteTransport(opts: RemoteTransportOptions): RemoteTrans
       );
       return { stopped: false, reason: 'coordinator_active' };
     }
-    if (server.hasCanvasAgents() || coordinator?.hasActiveCoordinator()) {
+    if (canvasInUse(server) || coordinator?.hasActiveCoordinator()) {
       // Running agents keep their canvas transport; only the phone-facing access ends.
       // Loopback is unreachable from other devices, so the shared URL stops working.
       if (opts.wideBindInUse()) return { stopped: false, reason: 'docker_active' };

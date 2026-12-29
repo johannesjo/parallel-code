@@ -86,6 +86,7 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
       attaching || args.isShell ? undefined : mcp.coordinator()?.reserveChildRestart(args.taskId);
     const pending = { sessionInstanceId: crypto.randomUUID() };
     pendingSpawns.set(args.agentId, pending);
+    let usedCanvasTransport = false;
     const assertPendingSpawn = () => {
       if (pendingSpawns.get(args.agentId) !== pending || win.isDestroyed())
         throw new Error('Agent startup was cancelled.');
@@ -102,7 +103,7 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
       // A same-id restart replaces the running session without a PTY exit; drop its stale need.
       if (!existing) {
         wideBindAgents.delete(args.agentId);
-        canvasOwners.delete(args.agentId);
+        usedCanvasTransport = canvasOwners.delete(args.agentId);
         transport.current()?.unregisterCanvasAgent(args.agentId);
         removeCanvasConfig(args.agentId);
         delegation.expireMessages();
@@ -127,6 +128,7 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
         delegation.getTask(args.taskId)
       ) {
         const server = await transport.ensureForMcp(args.dockerMode === true);
+        usedCanvasTransport = true;
         assertPendingSpawn();
         canvasOwners.set(args.agentId, pending);
         const child = coordinator.getTask(args.taskId);
@@ -183,6 +185,7 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
       ) {
         try {
           const server = await transport.ensureForMcp(args.dockerMode === true);
+          usedCanvasTransport = true;
           assertPendingSpawn();
           const serverPath = hostMcpServerPath();
           const capabilities = delegation.capabilities(args.taskId);
@@ -222,13 +225,7 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
           releaseCanvas?.();
           releaseCanvas = undefined;
           removeCanvasConfig(args.agentId);
-          try {
-            assertPendingSpawn();
-          } catch (cancelled) {
-            // The kill arrived while the transport was starting; nothing will register on it.
-            await transport.stopIfIdle();
-            throw cancelled;
-          }
+          assertPendingSpawn();
           console.warn('Canvas MCP unavailable; starting the agent without canvas tools:', error);
         }
       }
@@ -278,6 +275,14 @@ export function registerAgentHandlers({ win, notify, mcp }: AgentHandlerDeps): v
     } finally {
       releaseAdmission?.();
       if (pendingSpawns.get(args.agentId) === pending) pendingSpawns.delete(args.agentId);
+      // Failed spawns and replacements without tools leave no canvas PTY to report an exit.
+      // Let other callers sharing the listener finish registering first.
+      if (usedCanvasTransport && !canvasOwners.has(args.agentId)) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        void transport
+          .stopIfIdle()
+          .catch((error) => console.warn('[MCP] Could not stop the idle transport:', error));
+      }
     }
   });
   ipcMain.handle(IPC.WriteToAgent, (_e, args) => {

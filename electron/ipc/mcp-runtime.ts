@@ -110,6 +110,11 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     serverOptions: opts.serverOptions,
     coordinator: () => coordinator,
     needsWideBind,
+    hasPendingCanvasSpawn: () => {
+      for (const [agentId, spawn] of pendingSpawns)
+        if (canvasOwners.get(agentId) === spawn) return true;
+      return false;
+    },
     wideBindInUse: () =>
       wideBindAgents.size > 0 ||
       (process.platform !== 'linux' && delegation.requiresWideTransport()),

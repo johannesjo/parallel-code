@@ -28,6 +28,7 @@ function setup() {
     serverOptions: () => ({}) as never,
     coordinator: () => null,
     needsWideBind: () => false,
+    hasPendingCanvasSpawn: () => false,
     wideBindInUse: () => false,
     rememberedDevicesPath: () => '/tmp/paired.json',
     onPhoneAccessChange,

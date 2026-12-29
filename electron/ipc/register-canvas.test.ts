@@ -11,6 +11,7 @@ import * as remote from '../remote/server.js';
 import * as chats from '../chat/sessions.js';
 import * as git from './git.js';
 import * as tasks from './tasks.js';
+import * as persistence from './persistence.js';
 import { DelegationService } from '../mcp/delegation.js';
 import type { ParallelCodeMcpConfig } from '../mcp/agent-args.js';
 
@@ -172,8 +173,10 @@ it.each(['transport', 'configuration'])(
     };
     expect(await handlers.get(IPC.SpawnAgent)?.(undefined, args)).toEqual({ canvasTools: false });
     expect(spawnAgent).toHaveBeenCalledWith(expect.any(Function), args, expect.any(Function));
-    if (failure === 'configuration')
+    if (failure === 'configuration') {
       expect(server.unregisterCanvasAgent).toHaveBeenCalledWith('agent');
+      expect(server.stop).toHaveBeenCalledWith(false);
+    }
   },
 );
 
@@ -585,6 +588,7 @@ it('revokes the canvas token and its file when the PTY itself fails to spawn', a
     handlers.get(IPC.SpawnAgent)?.(undefined, canvasSpawn('cleanup-test-agent')),
   ).rejects.toThrow('posix_spawn failed');
   expect(server.unregisterCanvasAgent).toHaveBeenCalledWith('cleanup-test-agent');
+  expect(server.stop).toHaveBeenCalledWith(false);
   expect(
     fs.existsSync(path.join(os.tmpdir(), 'parallel-code-canvas-cleanup-test-agent.json')),
   ).toBe(false);
@@ -614,6 +618,7 @@ it('leaves a same-id restart its canvas token when the spawn it replaced is canc
   // The cancelled spawn owns nothing any more; tearing down would strand the restart
   // with a revoked token and a deleted --mcp-config file.
   expect(server.unregisterCanvasAgent).toHaveBeenCalledTimes(1);
+  expect(server.stop).not.toHaveBeenCalled();
   expect(
     fs.existsSync(path.join(os.tmpdir(), 'parallel-code-canvas-cleanup-test-agent.json')),
   ).toBe(true);
@@ -639,6 +644,7 @@ it('revokes the canvas token when the user kills an agent mid-spawn', async () =
   // Nobody took the spawn over, and no PTY exists to ever fire an exit, so this is the last
   // chance to revoke. A live token authenticates on its own, with no check that the agent runs.
   expect(server.unregisterCanvasAgent).toHaveBeenCalledWith('cleanup-test-agent');
+  expect(server.stop).toHaveBeenCalledWith(false);
   expect(
     fs.existsSync(path.join(os.tmpdir(), 'parallel-code-canvas-cleanup-test-agent.json')),
   ).toBe(false);
@@ -724,6 +730,24 @@ it('keeps a manually started transport when the last canvas agent exits', async 
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(server.stop).not.toHaveBeenCalled();
   expect(await handlers.get(IPC.GetRemoteStatus)?.(undefined, {})).toMatchObject({ enabled: true });
+});
+
+it('drops closed task names from the phone server when the desktop saves', async () => {
+  vi.spyOn(persistence, 'saveAppState').mockImplementation(() => {});
+  registerAllHandlers(testWindow());
+  const start = vi.spyOn(remote, 'startRemoteServer').mockResolvedValue(asHandle(mockServer()));
+  await handlers.get(IPC.StartRemoteServer)?.(undefined, {});
+  const { getTaskName } = start.mock.calls[0][0];
+  const save = (tasks: Record<string, unknown>) =>
+    handlers.get(IPC.SaveAppState)?.(undefined, { json: JSON.stringify({ tasks }) });
+  const open = { id: 'open', name: 'Current task' };
+  const hidden = { id: 'hidden', name: 'Collapsed task', collapsed: true };
+  save({ open, hidden, old: { id: 'old', name: 'Old task' } });
+  expect(getTaskName('old')).toBe('Old task');
+  save({ open, hidden });
+  expect(getTaskName('old')).toBe('old');
+  expect(getTaskName('open')).toBe(open.name);
+  expect(getTaskName('hidden')).toBe(hidden.name);
 });
 
 it('passes the tasks the desktop reports as suspended on to the phone server', async () => {
@@ -881,6 +905,33 @@ it('releases a transport started for a spawn that was killed during startup', as
   });
 });
 
+it('keeps the shared listener when one launch is cancelled and another PTY is still starting', async () => {
+  mockCanvasBundle();
+  registerAllHandlers(testWindow());
+  const server = mockServer();
+  // The real server sees a terminal as active only once its PTY exists.
+  server.hasCanvasAgents = () => false;
+  const start = vi.spyOn(remote, 'startRemoteServer').mockResolvedValue(asHandle(server));
+  let finish!: () => void;
+  spawnAgent.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+  const spawn = handlers.get(IPC.SpawnAgent);
+  const cancelled = spawn?.(undefined, canvasSpawn('startup-test-agent'));
+  const other = spawn?.(undefined, canvasSpawn('cleanup-test-agent'));
+  await handlers.get(IPC.KillAgent)?.(undefined, { agentId: 'startup-test-agent' });
+  await expect(cancelled).rejects.toThrow('Agent startup was cancelled.');
+  expect(server.stop).not.toHaveBeenCalled();
+  expect(start).toHaveBeenCalledOnce();
+  // An unrelated terminal exit runs the same idle check while the other PTY is pending.
+  exitAgent('unrelated');
+  expect(server.stop).not.toHaveBeenCalled();
+  await handlers.get(IPC.StopRemoteServer)?.(undefined, {});
+  expect(server.stop).not.toHaveBeenCalled();
+  finish();
+  expect(await other).toEqual({ canvasTools: true });
+  exitAgent('cleanup-test-agent');
+  expect(server.stop).toHaveBeenCalledWith(false);
+});
+
 it.each([
   { command: 'claude', args: ['--mcp-config', 'custom.json'] },
   { command: 'custom-agent', args: [] },
@@ -903,6 +954,7 @@ it.each([
     expect(server.unregisterCanvasAgent.mock.calls.length).toBe(before + 1);
     expect(server.registerCanvasAgent).toHaveBeenCalledTimes(1);
     expect(server.hasCanvasAgents()).toBe(false);
+    expect(server.stop).toHaveBeenCalledWith(false);
     expect(fs.existsSync(configPath)).toBe(false);
   },
 );

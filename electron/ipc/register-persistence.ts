@@ -18,8 +18,7 @@ import { assertString, expandHome, validatePath } from './validate.js';
 /** Saved app state, themes and keybindings. */
 export function registerPersistenceHandlers(mcp: McpRuntime, taskNames: Map<string, string>): void {
   const { delegation } = mcp;
-  // Extract task names from persisted state so the remote server can
-  // show them (taskNames is only populated on CreateTask otherwise).
+  // The phone server shares this map with task creation and status updates.
   function syncTaskNamesFromJson(json: string): void {
     try {
       const state = JSON.parse(json) as {
@@ -29,6 +28,8 @@ export function registerPersistenceHandlers(mcp: McpRuntime, taskNames: Map<stri
         keepCommitTimes?: unknown;
       };
       if (state.tasks) {
+        // Every snapshot includes collapsed tasks too. Forget names of tasks that closed.
+        taskNames.clear();
         for (const t of Object.values(state.tasks)) {
           if (t.id && t.name) taskNames.set(t.id, t.name);
         }
