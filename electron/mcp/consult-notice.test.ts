@@ -14,7 +14,7 @@ vi.mock('../log.js', () => ({ warn: vi.fn() }));
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
 import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
 import { deliverConsultNotice } from './consult-notice.js';
-import type { ConsultService } from './consult.js';
+import { ConsultService } from './consult.js';
 import { consultNoticeText } from '../shared/consult.js';
 import { linkChatSession } from '../chat/peer-sessions.js';
 import type { AgentChat } from '../chat/types.js';
@@ -26,7 +26,7 @@ const NOTICE = {
   outlivesSession: false,
 };
 
-function service(notice = NOTICE): ConsultService {
+function service(notice = { ...NOTICE }): ConsultService {
   let pending = true;
   return {
     pendingNotice: vi.fn(() => (pending ? notice : null)),
@@ -65,6 +65,34 @@ describe('consultNoticeText', () => {
 });
 
 describe('deliverConsultNotice', () => {
+  it('discards a readiness streak when the task closes without another poll', async () => {
+    const s = new ConsultService({
+      run: vi.fn(),
+      cancel: vi.fn(),
+      resolve: async () => ({ cwd: '/task' }),
+      isTaskClosing: () => false,
+      changed: vi.fn(),
+      newId: () => 'reused',
+    });
+    const start = async () => {
+      await s.start(
+        { taskId: 'task', agentId: 'a1' },
+        { agent: 'codex', question: 'Ready?', requestId: 'req' },
+      );
+      s.cancel('task', 'reused', 'user');
+    };
+    readyTerminal();
+    vi.mocked(writeAgentPrompt).mockResolvedValue(true);
+    await start();
+    await deliverConsultNotice(s, 'reused', 0);
+    s.closeTask('task');
+    await start();
+    for (const now of [700, 1_400, 1_500]) await deliverConsultNotice(s, 'reused', now);
+    expect(writeAgentPrompt).not.toHaveBeenCalled();
+    await deliverConsultNotice(s, 'reused', 2_200);
+    expect(writeAgentPrompt).toHaveBeenCalledOnce();
+  });
+
   it('types the notice only after the prompt stayed ready for 1.5 seconds', async () => {
     const s = service();
     readyTerminal();
@@ -169,17 +197,37 @@ describe('deliverConsultNotice', () => {
       expect(writeAgentPrompt).not.toHaveBeenCalled();
     });
 
-    it('tells the restarted chat of a cancel by a close, which ended the asking session', async () => {
-      const s = service({ ...NOTICE, outlivesSession: true });
-      const c = chat('closed');
+    it('tells a restarted chat only about consults cancelled by a close', async () => {
+      const s = new ConsultService({
+        run: vi.fn(),
+        cancel: vi.fn(),
+        resolve: async () => ({ cwd: '/task' }),
+        isTaskClosing: () => false,
+        changed: (_id, views) => structuredClone(views),
+      });
+      const c = chat('ready');
+      const start = (requestId: string) =>
+        s.start(
+          { taskId: 'task', agentId: NOTICE.agentId },
+          { agent: 'codex', question: 'Ready?', requestId },
+        );
+      const user = await start('first');
+      const close = await start('second');
+      s.cancel('task', user.consultId, 'user');
+      s.cancelForClose('task');
+      c.state.status = 'closed';
       unlinks.splice(0).forEach((unlink) => unlink());
-      await deliverConsultNotice(s, 'c-chat-closed', 0);
-      expect(s.setNotice).not.toHaveBeenCalled();
+      vi.mocked(getAgentPromptSnapshot).mockReturnValue(null);
+      await deliverConsultNotice(s, close.consultId, 0);
+      expect(s.pendingNotice(close.consultId)).not.toBeNull();
 
       c.state.status = 'ready';
-      await deliverConsultNotice(s, 'c-chat-closed', 500);
-      expect(c.send).toHaveBeenCalledWith(NOTICE.text);
-      expect(s.setNotice).toHaveBeenCalledWith('c-chat-closed', 'delivered');
+      await deliverConsultNotice(s, user.consultId, 500);
+      await deliverConsultNotice(s, close.consultId, 500);
+      expect(c.send).toHaveBeenCalledOnce();
+      expect(c.send).toHaveBeenCalledWith(expect.stringContaining(close.consultId));
+      expect(s.result('task', close.consultId).notice).toBe('delivered');
+      expect(s.result('task', user.consultId).notice).toBe('dropped');
     });
 
     it('waits while the chat asks the user something', async () => {

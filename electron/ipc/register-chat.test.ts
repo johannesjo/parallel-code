@@ -7,7 +7,7 @@ import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
 import * as chats from '../chat/sessions.js';
 import type { AgentChat } from '../chat/types.js';
-import { agentChatOfSession, chatForSession } from '../chat/peer-sessions.js';
+import { chatForSession, chatLookupForSession } from '../chat/peer-sessions.js';
 
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
@@ -206,8 +206,7 @@ describe('starting a chat', () => {
       expect(chatForSession(sessionAgentId ?? '')).toBe(chat);
       launch?.dispose();
       expect(chatForSession(sessionAgentId ?? '')).toBeUndefined();
-      // The agent's next chat has a session of its own, but is still the same agent.
-      expect(agentChatOfSession(sessionAgentId ?? '')).toBe(chat);
+      expect(chatLookupForSession(sessionAgentId ?? '')).toBeUndefined();
     } finally {
       launch?.dispose();
     }

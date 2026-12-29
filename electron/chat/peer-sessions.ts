@@ -7,8 +7,6 @@ import type { AgentChat } from './types.js';
  * task agent's ID, so a terminal and a chat of one agent stay separate sessions.
  */
 const linked = new Map<string, () => AgentChat | undefined>();
-// shortcut: never cleared, a small entry per chat started; clear a task's when it closes if they add up.
-const everLinked = new Map<string, () => AgentChat | undefined>();
 
 /**
  * Makes a chat reachable through its tool session. `chat` is read on each use: the
@@ -18,26 +16,25 @@ export function linkChatSession(
   sessionAgentId: string,
   chat: () => AgentChat | undefined,
 ): () => void {
-  linked.set(sessionAgentId, chat);
-  everLinked.set(sessionAgentId, chat);
+  const lookup = () => {
+    const current = chat();
+    return current?.state.status === 'closed' ? undefined : current;
+  };
+  linked.set(sessionAgentId, lookup);
   return () => {
-    if (linked.get(sessionAgentId) === chat) linked.delete(sessionAgentId);
+    if (linked.get(sessionAgentId) === lookup) linked.delete(sessionAgentId);
   };
 }
 
 /** The running chat behind a tool session; undefined for terminals and ended chats. */
 export function chatForSession(sessionAgentId: string): AgentChat | undefined {
-  return ifRunning(linked.get(sessionAgentId)?.());
+  return linked.get(sessionAgentId)?.();
 }
 
-/** Like `chatForSession`, but finds the agent's running chat also when it was restarted, which
- *  gave it another session. */
-export function agentChatOfSession(sessionAgentId: string): AgentChat | undefined {
-  return ifRunning(everLinked.get(sessionAgentId)?.());
-}
-
-function ifRunning(chat: AgentChat | undefined): AgentChat | undefined {
-  return chat && chat.state.status !== 'closed' ? chat : undefined;
+/** A consult may need to reach a restarted chat. Capture the lookup while the
+ *  session is live so the registry can forget it as soon as the session ends. */
+export function chatLookupForSession(sessionAgentId: string) {
+  return linked.get(sessionAgentId);
 }
 
 /** Whether a message sent now starts a turn: the chat is idle and asks nothing. */

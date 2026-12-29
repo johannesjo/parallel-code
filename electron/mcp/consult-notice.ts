@@ -1,6 +1,6 @@
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
 import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
-import { agentChatOfSession, chatAcceptsPrompt, chatForSession } from '../chat/peer-sessions.js';
+import { chatAcceptsPrompt, chatForSession } from '../chat/peer-sessions.js';
 import type { AgentChat } from '../chat/types.js';
 import { warn as logWarn } from '../log.js';
 import type { ConsultService } from './consult.js';
@@ -13,7 +13,6 @@ const READY_FOR_MS = 1_500;
 // than this means the readiness streak was not observed and must start again.
 const MAX_POLL_GAP_MS = 1_000;
 
-const readySince = new Map<string, { since: number; seen: number }>();
 const delivering = new Set<string>();
 
 /**
@@ -29,33 +28,29 @@ export async function deliverConsultNotice(
   now = Date.now(),
 ): Promise<void> {
   const notice = service.pendingNotice(consultId);
-  if (!notice) {
-    readySince.delete(consultId);
-    return;
-  }
+  if (!notice) return;
   if (delivering.has(notice.agentId)) return;
-  const findChat = notice.outlivesSession ? agentChatOfSession : chatForSession;
-  const chat = findChat(notice.agentId);
+  const chat = notice.lookupChat?.() ?? chatForSession(notice.agentId);
   if (chat) return deliverToChat(service, consultId, chat, notice);
   const snapshot = getAgentPromptSnapshot(notice.agentId);
   if (!snapshot) {
     // The renderer saw the session alive, so no terminal here means it ended.
     if (!notice.outlivesSession) service.setNotice(consultId, 'dropped');
-    readySince.delete(consultId);
+    notice.readySince = undefined;
     return;
   }
   if (!getAgentPromptReadiness(snapshot.text).ready || getAgentInputBlocker(notice.agentId)) {
-    readySince.delete(consultId);
+    notice.readySince = undefined;
     return;
   }
-  const streak = readySince.get(consultId);
+  const streak = notice.readySince;
   if (!streak || now - streak.seen > MAX_POLL_GAP_MS) {
-    readySince.set(consultId, { since: now, seen: now });
+    notice.readySince = { since: now, seen: now };
     return;
   }
   streak.seen = now;
   if (now - streak.since < READY_FOR_MS) return;
-  readySince.delete(consultId);
+  notice.readySince = undefined;
   delivering.add(notice.agentId);
   try {
     const assertCurrent = () => {

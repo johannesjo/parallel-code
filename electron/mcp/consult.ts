@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import { chatLookupForSession } from '../chat/peer-sessions.js';
+import type { AgentChat } from '../chat/types.js';
 import type { ConsultRun } from '../ipc/ask-code.js';
 import {
   CONSULT_LIMITS,
@@ -43,6 +45,8 @@ export interface PendingNotice {
   text: string;
   /** A close stops the asking agent too; one the user restarts is still to be told. */
   outlivesSession: boolean;
+  lookupChat?: () => AgentChat | undefined;
+  readySince?: { since: number; seen: number };
 }
 
 interface ConsultRecord extends ConsultView {
@@ -50,6 +54,8 @@ interface ConsultRecord extends ConsultView {
   /** The agent the caller named; `agent` is who answers, which Project chat may change. */
   asked: ConsultAgent;
   errorText: string;
+  lookupChat?: () => AgentChat | undefined;
+  pending?: PendingNotice;
 }
 
 export class ConsultError extends Error {
@@ -116,6 +122,7 @@ export class ConsultService {
       id: this.deps.newId?.() ?? randomUUID(),
       taskId: caller.taskId,
       callerAgentId: caller.agentId,
+      lookupChat: chatLookupForSession(caller.agentId),
       agent,
       asked: agent,
       question,
@@ -174,8 +181,8 @@ export class ConsultService {
   cancel(taskId: string, consultId: unknown, by: ConsultCanceller): ConsultView['state'] {
     const r = this.find(taskId, consultId);
     if (r.state !== 'running') return r.state;
-    this.finish(r, 'cancelled', CANCELLED[by]);
     r.cancelledBy = by;
+    this.finish(r, 'cancelled', CANCELLED[by]);
     if (by === 'agent') r.notice = 'none';
     this.deps.cancel(r.id);
     this.emit(taskId);
@@ -202,7 +209,16 @@ export class ConsultService {
   list(taskId: string): ConsultView[] {
     return [...this.records.values()]
       .filter((r) => r.taskId === taskId)
-      .map(({ requestId: _requestId, errorText: _errorText, asked: _asked, ...view }) => view);
+      .map(
+        ({
+          requestId: _requestId,
+          errorText: _errorText,
+          asked: _asked,
+          lookupChat: _lookupChat,
+          pending: _pending,
+          ...view
+        }) => view,
+      );
   }
 
   /** The notice line to type into the asking agent, or null when none is due. */
@@ -211,18 +227,27 @@ export class ConsultService {
     if (!r || r.notice !== 'pending') return null;
     // An agent that the close is stopping may still show its prompt, and would take the notice
     // with it.
-    if (this.deps.isTaskClosing(r.taskId)) return null;
-    return {
+    if (this.deps.isTaskClosing(r.taskId)) {
+      r.pending = undefined;
+      return null;
+    }
+    // The readiness streak belongs to the notice. Polling can stop at any
+    // point when a task closes or this consult falls out of the history.
+    r.pending ??= {
       agentId: r.callerAgentId,
       text: consultNoticeText(r),
       outlivesSession: r.cancelledBy === 'close',
+      lookupChat: r.lookupChat,
     };
+    return r.pending;
   }
 
   setNotice(consultId: string, notice: 'delivered' | 'dropped' | 'failed'): void {
     const r = this.records.get(consultId);
     if (!r || r.notice !== 'pending') return;
     r.notice = notice;
+    r.lookupChat = undefined;
+    r.pending = undefined;
     this.emit(r.taskId);
   }
 
@@ -258,6 +283,7 @@ export class ConsultService {
   }
 
   private finish(r: ConsultRecord, state: 'answered' | 'failed' | 'cancelled', error?: string) {
+    if (r.cancelledBy !== 'close') r.lookupChat = undefined;
     r.state = state;
     r.endedAt = this.now();
     r.error = error;
