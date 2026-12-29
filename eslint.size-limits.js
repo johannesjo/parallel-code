@@ -28,7 +28,7 @@ export const FILE_LIMITS = {
   'src/components/ChangedFilesList.tsx': 1428,
   'src/components/KanbanPage.tsx': 1891,
   'src/components/NewTaskPanel.tsx': 2141,
-  'src/components/PromptInput.tsx': 1244,
+  'src/components/PromptInput.tsx': 1236,
   'src/components/ScrollingDiffView.tsx': 1172,
   'src/components/TaskAITerminal.tsx': 1207,
   'src/components/TaskPanel.tsx': 1721,

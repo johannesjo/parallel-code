@@ -86,7 +86,7 @@ import {
   PROMPT_MARKER_SCAN_CHARS,
   PROMPT_ECHO_HANDOFF_SUPPRESS_MS,
 } from './prompt-autosend-timing';
-import { hasUserPromptDraftText } from './prompt-draft';
+import { createPromptDraftSync, hasUserPromptDraftText } from './prompt-draft';
 import { pollUntilPromptAppearsInOutput } from './prompt-verify';
 import { isAgentSuspended } from '../store/agent-suspend';
 import type { StagedNotification } from '../store/child-update-types';
@@ -160,15 +160,7 @@ export function PromptInput(props: PromptInputProps) {
     if (interruptedPaste() && !terminalPasteNeedsReview())
       setTaskTerminalInputPending(props.taskId, false);
   });
-  // The store drops the draft itself once the terminal has submitted the same text.
-  createEffect(
-    on(
-      () => store.tasks[props.taskId]?.promptDraft,
-      (draft, previous) => {
-        if (!draft && previous && text() === previous) setTextSignal('');
-      },
-    ),
-  );
+  createPromptDraftSync(props, text, setTextSignal);
   // Incremented when promptAppearedInOutput fails so the auto-send createEffect
   // restarts a fresh attempt rather than treating the prompt as delivered.
   const [autoSendRetry, setAutoSendRetry] = createSignal(0);

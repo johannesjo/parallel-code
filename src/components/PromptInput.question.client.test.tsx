@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { applyAgentActivityObservation } from '../store/agentHookStatus';
+import { switchMainAgentView } from '../store/agent-view';
 import { setStore, store } from '../store/core';
 import { clearNotification } from '../store/notification';
 import {
@@ -491,6 +492,75 @@ it('takes over a first prompt the chat could not send once the task is in termin
   expect(input.value).toBe('');
   setStore('tasks', taskId, 'mainAgentView', 'terminal');
   expect(input.value).toBe('Fix the tests');
+});
+
+// The chat's own error sends people to the terminal to sign in, often after they edited the
+// first prompt that it could not send.
+it('keeps an edited first prompt unsent when the task switches from chat to terminal', async () => {
+  setStore('tasks', taskId, {
+    mainAgentView: 'chat',
+    initialPrompt: 'Fix the tests',
+    promptedAgentIds: [],
+  });
+  invoke.mockImplementation(async (channel) =>
+    channel === IPC.AgentChat ? { threadId: 'thread' } : undefined,
+  );
+  const { input, send } = mount();
+  setTaskPromptDraft(taskId, 'Fix the tests');
+  setTaskPromptDraft(taskId, 'Fix the tests and the docs');
+  await switchMainAgentView(taskId, agentId, 'terminal');
+  markAgentOutput(agentId, new TextEncoder().encode('Codex\n❯ '), taskId);
+  await vi.advanceTimersByTimeAsync(50_000);
+
+  expect(input.value).toBe('Fix the tests and the docs');
+  expect(store.tasks[taskId].promptDraft).toBe('Fix the tests and the docs');
+  // Still queued, the original could go out after the edit.
+  expect(store.tasks[taskId].initialPrompt).toBeUndefined();
+  // Nothing sends it by itself, so the box has to show even where Settings hide it.
+  expect(store.tasks[taskId].promptInputRevealed).toBe(true);
+  expect(writes()).toEqual([]);
+
+  send.click();
+  await vi.advanceTimersByTimeAsync(80);
+  expect(writes()).toEqual(['\x1b[I', 'Fix the tests and the docs', '\r'].map(write));
+});
+
+it('still sends an unedited first prompt when the task switches from chat to terminal', async () => {
+  setStore('tasks', taskId, {
+    mainAgentView: 'chat',
+    initialPrompt: 'Fix the tests',
+    promptedAgentIds: [],
+  });
+  const { input } = mount();
+  setTaskPromptDraft(taskId, 'Fix the tests');
+  const encoder = new TextEncoder();
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === IPC.AgentChat) return { threadId: 'thread' };
+    if (channel === IPC.WriteToAgent && args?.data === '\r')
+      markAgentOutput(agentId, encoder.encode('Fix the tests'), taskId);
+  });
+  await switchMainAgentView(taskId, agentId, 'terminal');
+  // It goes out by itself, so a box that Settings hide must not flash up.
+  expect(store.tasks[taskId].promptInputRevealed).toBeUndefined();
+  markAgentOutput(agentId, encoder.encode('Codex\n❯ '), taskId);
+  await vi.advanceTimersByTimeAsync(5_000);
+
+  expect(writes()).toEqual(['\x1b[I', 'Fix the tests', '\r'].map(write));
+  expect(store.tasks[taskId].initialPrompt).toBeUndefined();
+  expect(input.value).toBe('');
+});
+
+it('shows a draft from the chat in terminal view when no first prompt waits', async () => {
+  setStore('tasks', taskId, { mainAgentView: 'chat', promptDraft: 'Older draft' });
+  invoke.mockImplementation(async (channel) =>
+    channel === IPC.AgentChat ? { threadId: 'thread' } : undefined,
+  );
+  const { input } = mount();
+  setTaskPromptDraft(taskId, 'Newer draft');
+  await switchMainAgentView(taskId, agentId, 'terminal');
+
+  expect(input.value).toBe('Newer draft');
+  expect(store.tasks[taskId].promptInputRevealed).toBe(true);
 });
 
 // A task panel builds both, and shows only the chat.
