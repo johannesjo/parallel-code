@@ -169,6 +169,57 @@ describe('mobile token over WebSocket', () => {
     ws.close();
   });
 
+  it('does not queue a rendered terminal snapshot behind a congested connection', async () => {
+    const sent = vi.spyOn(WebSocket.prototype, 'send');
+    const phone = await connectAndAuth(mobileToken);
+    const socket = sent.mock.contexts.find((candidate) => candidate !== phone);
+    sent.mockRestore();
+    if (!(socket instanceof WebSocket)) throw new Error('Server socket missing');
+    vi.mocked(pty.subscribeToAgentRendered).mockImplementationOnce(
+      (_id, _snapshot, handlers) => handlers.onOutput,
+    );
+    phone.send(JSON.stringify({ type: 'subscribe', agentId: 'snapshot' }));
+    await vi.waitFor(() => expect(pty.subscribeToAgentRendered).toHaveBeenCalledOnce());
+    const snapshot = vi.mocked(pty.subscribeToAgentRendered).mock.calls[0][1];
+    Object.defineProperty(socket, 'bufferedAmount', { value: 1024 * 1024 + 1 });
+    const closed = waitForClose(phone);
+    snapshot({ data: 'c2xvdw==', cols: 80, rows: 24 });
+    expect(socket.readyState).not.toBe(WebSocket.OPEN);
+    expect(await closed).toBe(1006);
+  });
+
+  it('lets a history larger than the backlog limit arrive while the agent keeps writing', async () => {
+    const history = 'x'.repeat(6 * 1024 * 1024);
+    vi.mocked(pty.subscribeToAgentRendered).mockImplementationOnce((_id, onSnapshot, handlers) => {
+      onSnapshot({ data: history, cols: 80, rows: 24 });
+      handlers.onResize(100, 30);
+      handlers.onOutput('bGF0ZXI=');
+      return handlers.onOutput;
+    });
+    const sent = vi.spyOn(WebSocket.prototype, 'send');
+    const phone = await connectAndAuth(mobileToken);
+    const socket = sent.mock.contexts.find((candidate) => candidate !== phone);
+    sent.mockRestore();
+    if (!(socket instanceof WebSocket)) throw new Error('Server socket missing');
+    const received: { type: string; data?: string }[] = [];
+    phone.on('message', (raw) => received.push(JSON.parse(String(raw))));
+    const closed = waitForClose(phone);
+    phone.send(JSON.stringify({ type: 'subscribe', agentId: 'long-history' }));
+    await vi.waitFor(() =>
+      expect(received.map((message) => message.type)).toEqual([
+        'scrollback',
+        'terminal-size',
+        'output',
+      ]),
+    );
+    expect(received[0].data?.length).toBe(history.length);
+
+    // Once the history is out, the usual limit counts again.
+    Object.defineProperty(socket, 'bufferedAmount', { value: 1024 * 1024 + 1 });
+    vi.mocked(pty.subscribeToAgentRendered).mock.calls[0][2].onOutput('c2xvdw==');
+    expect(await closed).toBe(1006);
+  });
+
   it('disconnects a congested terminal subscriber while healthy clients keep receiving output', async () => {
     vi.mocked(pty.subscribeToAgent).mockReturnValueOnce(true).mockReturnValueOnce(true);
     const sent = vi.spyOn(WebSocket.prototype, 'send');

@@ -1526,8 +1526,7 @@ export function subscribeToAgentRendered(
 ): ((encoded: string) => void) | null {
   const session = sessions.get(agentId);
   if (!session) return null;
-  // The mirror parses output as it arrives but subscribers get it in batches:
-  // flush, so what the snapshot will contain has all been sent already.
+  // Flush batched output first so subscribers don't receive what the snapshot already shows.
   session.flushOutput?.();
   // A later resize parses the mirror's queued writes first, so the snapshot
   // below is always rendered at this size; onResize then reports the change.
@@ -1543,6 +1542,7 @@ export function subscribeToAgentRendered(
     else handlers.onResize(cols, rows);
   });
   void session.queries.serialize().then((text) => {
+    if (!session.subscribers.has(subscriber)) return;
     const later = queued ?? [];
     queued = null;
     onSnapshot(text === null ? null : { data: Buffer.from(text).toString('base64'), cols, rows });

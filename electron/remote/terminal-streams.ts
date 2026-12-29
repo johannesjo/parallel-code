@@ -27,39 +27,30 @@ export function createTerminalStreams() {
    */
   function streamAgent(ws: WebSocket, agentId: string): void {
     const subs = clientSubs.get(ws);
-    const sendScrollback = (data: string, cols: number, rows: number) => {
+    // A long history can exceed the backlog limit by itself. It does not count until it is
+    // sent, or the agent's next output would drop the phone, which reloads the same history.
+    let historyBytes = 0;
+    const send = (message: ServerMessage, onSent?: () => void) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      ws.send(
-        JSON.stringify({
-          type: 'scrollback',
-          agentId,
-          data,
-          cols,
-          rows,
-        } satisfies ServerMessage),
-      );
+      if (ws.bufferedAmount > SOCKET_BACKLOG_BYTES + historyBytes) {
+        // Terminal updates cannot be skipped safely. Release the queued bytes;
+        // the phone reconnects and resets its terminal from scrollback replay.
+        ws.terminate();
+        return;
+      }
+      ws.send(JSON.stringify(message), onSent);
+    };
+    const sendScrollback = (data: string, cols: number, rows: number) => {
+      send({ type: 'scrollback', agentId, data, cols, rows }, () => {
+        historyBytes = 0;
+      });
+      historyBytes = data.length;
     };
     const sendRawScrollback = () => {
       const scrollback = getAgentScrollback(agentId);
       if (scrollback) sendScrollback(scrollback, getAgentCols(agentId), getAgentRows(agentId));
     };
-    const cb = (encoded: string) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (ws.bufferedAmount > SOCKET_BACKLOG_BYTES) {
-          // Terminal chunks cannot be skipped safely. Release the queued bytes;
-          // the phone reconnects and resets its terminal from scrollback replay.
-          ws.terminate();
-          return;
-        }
-        ws.send(
-          JSON.stringify({
-            type: 'output',
-            agentId,
-            data: encoded,
-          } satisfies ServerMessage),
-        );
-      }
-    };
+    const cb = (data: string) => send({ type: 'output', agentId, data });
     // Phones get the rendered screen and history; a live agent's raw
     // replay can be nothing but repaints of its last screen.
     const subscriber = subscribeToAgentRendered(
@@ -70,12 +61,7 @@ export function createTerminalStreams() {
       },
       {
         onOutput: cb,
-        onResize: (cols, rows) => {
-          if (ws.readyState !== WebSocket.OPEN) return;
-          ws.send(
-            JSON.stringify({ type: 'terminal-size', agentId, cols, rows } satisfies ServerMessage),
-          );
-        },
+        onResize: (cols, rows) => send({ type: 'terminal-size', agentId, cols, rows }),
       },
     );
     if (subscriber) {

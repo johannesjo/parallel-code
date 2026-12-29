@@ -141,6 +141,7 @@ import {
   stopAgents,
   subscribeToAgent,
   subscribeToAgentRendered,
+  unsubscribeFromAgent,
   validateCommand,
   writeToAgent,
   writeAgentPrompt,
@@ -3200,6 +3201,23 @@ describe('subscribeToAgentRendered', () => {
     expect(events[0]).toContain('frame 3');
     expect(events[0]).not.toContain('frame 1');
     expect(events[1]).toBe('output:\r\nlater');
+  });
+
+  it('drops the pending snapshot and queued events when a phone leaves a terminal', async () => {
+    const agentId = 'agent-rendered-leave';
+    const proc = await launch(agentId);
+    const stale = vi.fn();
+    const listener = subscribeToAgentRendered(agentId, stale, { onOutput: stale, onResize: stale });
+    if (!listener) throw new Error('Missing subscription');
+    proc.emitData('later');
+    resizeAgent(agentId, 60, 20);
+    unsubscribeFromAgent(agentId, listener);
+
+    // The next snapshot completes only once the earlier one has settled.
+    const current = vi.fn();
+    subscribeToAgentRendered(agentId, current, { onOutput: vi.fn(), onResize: vi.fn() });
+    await vi.waitFor(() => expect(current).toHaveBeenCalledOnce());
+    expect(stale).not.toHaveBeenCalled();
   });
 
   it('reports a resize after the output written at the old size', async () => {
