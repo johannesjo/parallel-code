@@ -387,6 +387,12 @@ export async function cancelWhileHanging<T>(
   return ended;
 }
 
+/** Breaks a worktree's `.git` file. Git hides it on Windows, which refuses to overwrite it then. */
+export function breakGitFile(file: string): void {
+  fs.rmSync(file);
+  fs.writeFileSync(file, 'broken\n');
+}
+
 /** A folder for the repositories of one test file, by the path that git reports it with. */
 export function tempFolder(name: string): string {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name)));

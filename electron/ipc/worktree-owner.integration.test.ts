@@ -2,7 +2,6 @@
 // worktree belongs to another repository than the one its project is linked to now.
 import { execFileSync } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { IPC } from './channels.js';
@@ -13,6 +12,7 @@ import {
   rebaseTask,
   removeWorktree,
 } from './git.js';
+import { breakGitFile, tempFolder } from './merge-test-helpers.js';
 import { registerGitHandlers } from './register-git.js';
 import { deleteTask } from './tasks.js';
 import { relocateWorktrees } from './worktree-relink.js';
@@ -27,7 +27,7 @@ let base: string;
 let dir: string;
 
 beforeAll(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'worktree-owner-it-')));
+  base = tempFolder('worktree-owner-it-');
 });
 
 afterAll(() => {
@@ -123,10 +123,7 @@ describe('a worktree of another repository', () => {
 
   it.each([
     ['its .git file is gone', (worktree: string) => fs.rmSync(path.join(worktree, '.git'))],
-    [
-      'its .git file is broken',
-      (worktree: string) => fs.writeFileSync(path.join(worktree, '.git'), 'broken\n'),
-    ],
+    ['its .git file is broken', (worktree: string) => breakGitFile(path.join(worktree, '.git'))],
   ])('stays even if %s', async (_what, breakIt) => {
     const { b, worktree, notes } = relinked();
     breakIt(worktree);
@@ -243,10 +240,7 @@ describe('a worktree of the same repository', () => {
   it.each<[string, (root: string, worktree: string) => void]>([
     ['is intact', () => undefined],
     ['has no .git file', (_root, worktree) => fs.rmSync(path.join(worktree, '.git'))],
-    [
-      'has a broken .git file',
-      (_root, worktree) => fs.writeFileSync(path.join(worktree, '.git'), 'broken\n'),
-    ],
+    ['has a broken .git file', (_root, worktree) => breakGitFile(path.join(worktree, '.git'))],
     ['is no longer registered', (root) => fs.rmSync(registration(root), { recursive: true })],
     [
       'has a registration without its common dir',
@@ -296,6 +290,14 @@ describe('a worktree of the same repository', () => {
     ['the project', () => path.join(dir, 'a', '.worktrees', 'task', 'one')],
     ['a folder outside the project', () => path.join(dir, 'elsewhere')],
     ['a folder in another repository', () => path.join(makeRepo('outer'), 'elsewhere')],
+    [
+      'a folder that is reached through a link',
+      () => {
+        fs.mkdirSync(path.join(dir, 'disk'));
+        fs.symlinkSync(path.join(dir, 'disk'), path.join(dir, 'alias'));
+        return path.join(dir, 'alias', 'group', 'elsewhere');
+      },
+    ],
   ])('loses its branch when it is gone from %s', async (_where, place) => {
     const root = makeRepo('a');
     const worktree = place();

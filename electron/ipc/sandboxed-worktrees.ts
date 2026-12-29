@@ -203,14 +203,18 @@ export function sameOrInside(child: string, parent: string): boolean {
 
 /**
  * The path as the file system names it: without links, in the letter case it has there, and
- * without Windows short names (`RUNNER~1`). As given where nothing is there.
+ * without Windows short names (`RUNNER~1`). What is not there is kept as given, below the
+ * real path of the folder it would be in: git still lists a deleted worktree that way.
  */
 export function realOrResolved(p: string): string {
   const resolved = path.resolve(p);
   try {
     return fs.realpathSync.native(resolved);
   } catch {
-    return resolved;
+    const parent = path.dirname(resolved);
+    return parent === resolved
+      ? resolved
+      : path.join(realOrResolved(parent), path.basename(resolved));
   }
 }
 

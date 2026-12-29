@@ -82,15 +82,22 @@ function currentPlace(projectRoot: string, oldPath: string): string | null {
   return gitDirOf(moved) ? moved : null;
 }
 
-/** Git fails when it could not repair one of them, after repairing the others. */
+/**
+ * Git stops at the first worktree whose `.git` file it cannot write, and may skip the rest, so
+ * they get another try one by one. Not at once: git also writes into whatever is in the old
+ * places of those it was not given.
+ */
 async function reconnect(projectRoot: string, places: string[]): Promise<void> {
   try {
     await exec('git', ['worktree', 'repair', ...places], { cwd: projectRoot });
   } catch (err) {
     logWarn('git', 'could not reconnect every worktree of a moved project', {
       projectRoot,
+      places,
       err: errMessage(err),
     });
+    if (places.length === 1) return;
+    for (const place of places) await reconnect(projectRoot, [place]);
   }
 }
 

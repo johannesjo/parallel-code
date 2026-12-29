@@ -147,14 +147,18 @@ const refusal = (what: string, dir: string, files: string) =>
   `${what === 'update' ? 'does not track' : 'ignores'}: ${files}. ` +
   'Git has no copy of them. Move them elsewhere first.';
 
+/** What the app says when it refuses something. */
+const saidBy = (running: Promise<unknown>) =>
+  running.then(
+    () => 'it was done',
+    (err: unknown) => withGitPaths((err as Error).message),
+  );
+
 /** Checks that something is refused with these words, and that nothing has changed. */
 async function expectRefused(repo: Repo, act: (repo: Repo) => Promise<unknown>, words: string) {
   const state = () => [stateOf(repo.root), stateOf(repo.worktree)];
   const before = state();
-  const outcome = await act(repo).then(
-    () => 'it was done',
-    (err: unknown) => withGitPaths((err as Error).message),
-  );
+  const outcome = await saidBy(act(repo));
   expect(state()).toEqual(before);
   expect(outcome).toBe(words);
 }
@@ -1002,7 +1006,7 @@ describe('a switch to another branch', () => {
     arrange(root);
     put(root, { 'my.local': 'mine\n' });
     const before = stateOf(root);
-    await expect(checkoutBranch(root, 'other')).rejects.toThrow(
+    expect(await saidBy(checkoutBranch(root, 'other'))).toBe(
       refusal('branch switch', root, 'my.local'),
     );
     expect(stateOf(root)).toEqual(before);
