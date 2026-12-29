@@ -150,6 +150,28 @@ it('builds nothing for a chat that was never on screen, and keeps what it built'
   expect(container.querySelector('[data-chat-id="a0"]')).toBe(first);
 });
 
+it('does not inspect old tool calls in a ready chat before the reader reaches them', () => {
+  const activity = vi.fn(() => call(0).activity);
+  const kind = vi.fn(() => 'tool' as const);
+  const first: ChatItem = {
+    ...call(0),
+    get kind() {
+      return kind();
+    },
+    get activity() {
+      return activity();
+    },
+  };
+  open([first, ...answers(100)]);
+  onScreen(true, false);
+  expect(kind).not.toHaveBeenCalled();
+  expect(activity).not.toHaveBeenCalled();
+  onScreen(true);
+  idleUntilDone();
+  expect(activity).toHaveBeenCalled();
+  expect(container.querySelector('[data-chat-id="c0"]')).not.toBeNull();
+});
+
 it('shows the newest entries of a long chat, and earlier ones until they fill the window', () => {
   const items = answers(200);
   open(items);

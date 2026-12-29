@@ -724,6 +724,26 @@ describe('Codex chat view', () => {
     ]);
   });
 
+  it('updates matching items by ID and skips an incomplete patch without partial edits', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    const answer = (id: string, text: string): ChatItem => ({ id, kind: 'assistant', text });
+    mocks.channel?.onmessage?.(state({ items: [answer('a', 'One'), answer('b', 'Two')] }));
+    const first = chat.state.items[0];
+    const update = {
+      patch: true as const,
+      state: { status: 'working' as const, threadId: 'thread-1', requests: [] },
+      items: [answer('b', 'Second'), answer('a', 'First')],
+    };
+    mocks.channel?.onmessage?.({ ...update, itemIds: ['a', 'missing'] });
+    expect(chat.state.status).toBe('ready');
+    expect(container.querySelector('.mock-chat p')?.textContent).toBe('One Two');
+    mocks.channel?.onmessage?.({ ...update, itemIds: ['a', 'b'] });
+    expect(chat.state.status).toBe('working');
+    expect(chat.state.items[0]).toBe(first);
+    expect(container.querySelector('.mock-chat p')?.textContent).toBe('First Second');
+  });
+
   it('displays the effective permission mode even when the saved preference differs', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('tasks', 'task-1', 'chatPermissionMode', 'plan');

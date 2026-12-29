@@ -11,7 +11,7 @@ export const FILE_LIMITS = {
   'electron/ipc/register.ts': 250,
   'electron/remote/server.ts': 250,
 
-  'electron/chat/claude.ts': 1416,
+  'electron/chat/claude.ts': 1411,
   'electron/documents/runs.ts': 1849,
   'electron/ipc/codex-chat.ts': 915,
   'electron/ipc/git-diff-base.ts': 832,

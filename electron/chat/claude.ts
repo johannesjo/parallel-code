@@ -37,6 +37,7 @@ import {
 import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
 import { keepOutputEnd } from './output-limit.js';
+import { ChatItems } from './items.js';
 import {
   PROJECT_CHAT_CHAT_GUARD_MATCHER,
   PROJECT_CHAT_TURN_BUDGET,
@@ -206,6 +207,7 @@ function projectChatGuardHooks(
 /** Owns one local Claude Code session. The SDK and binary own authentication and execution. */
 export class ClaudeChat implements AgentChat {
   readonly state: AgentChatState = { status: 'starting', items: [], requests: [] };
+  private readonly items = new ChatItems(this.state);
   private query?: Query;
   private input?: SDKUserMessage;
   private wake?: () => void;
@@ -917,12 +919,9 @@ export class ClaudeChat implements AgentChat {
   }
   private upsert(update: ChatItem): void {
     this.changedItems.add(update.id);
-    const index = this.state.items.findIndex((existing) => existing.id === update.id);
     // An item keeps the time it first appeared, however often it changes after.
-    const at = this.state.items[index]?.at ?? update.at ?? this.now();
-    const item = at === undefined ? update : { ...update, at };
-    if (index < 0) this.state.items.push(item);
-    else this.state.items[index] = item;
+    const at = this.items.get(update.id)?.at ?? update.at ?? this.now();
+    this.items.upsert(at === undefined ? update : { ...update, at });
   }
 
   /** A `!` command from the transcript, unless it is one this chat ran and shows already. */
@@ -934,7 +933,7 @@ export class ClaudeChat implements AgentChat {
       if (last?.kind === 'shell' && !last.text) this.upsert({ ...last, text });
       return;
     }
-    if (this.state.items.some((item) => item.id === id)) return;
+    if (this.items.get(id)) return;
     this.upsert({
       id,
       kind: 'shell',
@@ -1049,10 +1048,8 @@ export class ClaudeChat implements AgentChat {
     const removed = new Set(
       uuids.flatMap((uuid) => [string(uuid), ...(this.itemsByUuid.get(string(uuid)) ?? [])]),
     );
-    const count = this.state.items.length;
-    this.state.items = this.state.items.filter((item) => !removed.has(item.id));
     for (const id of removed) this.streamed.delete(id);
-    return this.state.items.length < count;
+    return this.items.remove(removed);
   }
 
   /** Finished replies and command output only, never a call's arguments, which may cite someone
@@ -1069,13 +1066,11 @@ export class ClaudeChat implements AgentChat {
       // it is not the index it streamed at, and it sends nothing for a blank block.
       // The streamed copy is the one whose text this block completes.
       id =
-        this.state.items.find(
-          (item) =>
-            this.streamed.has(item.id) &&
-            item.id.startsWith(`${reply}:`) &&
-            !!item.text.trim() &&
-            text.startsWith(item.text),
-        )?.id ?? key;
+        [...this.streamed].find((candidate) => {
+          if (!candidate.startsWith(`${reply}:`)) return false;
+          const prefix = this.items.get(candidate)?.text;
+          return !!prefix?.trim() && text.startsWith(prefix);
+        }) ?? key;
       this.streamed.delete(id);
       this.shownText.set(key, id);
     }
@@ -1092,7 +1087,7 @@ export class ClaudeChat implements AgentChat {
       .filter((block) => block.type === 'tool_use');
     calls.forEach((block) => this.subagentCalls.set(string(block.id), rootId));
     const call = calls[calls.length - 1];
-    const parent = this.state.items.find((item) => item.id === rootId);
+    const parent = this.items.get(rootId);
     if (!call || !parent?.activity || parent.activity.status !== 'running') return false;
     const progress = describeToolCall(string(call.name), record(call.input));
     this.upsert({ ...parent, activity: { ...parent.activity, progress } });
@@ -1176,7 +1171,7 @@ export class ClaudeChat implements AgentChat {
       ) {
         const id = `${this.streamId}:${event.index}`;
         this.streamed.add(id);
-        const item = this.state.items.find((item) => item.id === id);
+        const item = this.items.get(id);
         this.upsert({
           id,
           kind: 'assistant',
@@ -1210,7 +1205,7 @@ export class ClaudeChat implements AgentChat {
         // A message this app already rendered stands as the user wrote it: the CLI
         // injects reminders and notifications into the turn it replays back, but a
         // user who types those tags themselves must still see their own words.
-        const shown = this.state.items.some((item) => item.id === id && item.kind === 'user');
+        const shown = this.items.get(id)?.kind === 'user';
         const text = shown ? '' : visibleUserText(userText);
         if (text) {
           const images = content.flatMap<ChatImage>((part) => {
@@ -1302,7 +1297,7 @@ export class ClaudeChat implements AgentChat {
           if (this.seenToolResults.has(resultId)) return;
           this.seenToolResults.add(resultId);
           const toolId = string(block.tool_use_id);
-          const previous = this.state.items.find((item) => item.id === toolId);
+          const previous = this.items.get(toolId);
           // A decline with a note shows the note as what the user said, not the
           // refusal's boilerplate as the tool's output.
           const note = block.is_error ? declinedNote(contentText(block.content)) : '';

@@ -6,6 +6,7 @@ import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import { markTurnTook } from '../shared/chat-turn-time.js';
 import { describeToolCall } from '../chat/describe.js';
+import { ChatItems } from '../chat/items.js';
 import { stopChild } from './stop-child.js';
 import { keepOutputEnd } from '../chat/output-limit.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
@@ -225,6 +226,7 @@ function toolResultPrUrl(item: RecordValue): string | undefined {
 /** One official Codex app-server process per chat. No credentials leave that process. */
 export class CodexChat {
   readonly state: AgentChatState = { status: 'starting', items: [], requests: [] };
+  private readonly items = new ChatItems(this.state);
   private cwd?: string;
   private skills = new Map<string, string>();
   private sequence = 0;
@@ -703,8 +705,7 @@ export class CodexChat {
   private upsert(value: unknown, completed: boolean, at: number | undefined): void {
     const raw = record(value);
     const item = chatItem(raw, completed);
-    const index = item ? this.state.items.findIndex((i) => i.id === item.id) : -1;
-    const previous = this.state.items[index];
+    const previous = item && this.items.get(item.id);
     if (item) {
       const sentAt = previous?.at ?? at;
       if ((item.kind === 'user' || item.kind === 'shell') && sentAt) item.at = sentAt;
@@ -714,8 +715,7 @@ export class CodexChat {
       const refusal = this.refusals.get(item.id);
       if (item.activity?.status === 'declined' && refusal)
         item.text ||= `Codex’s automatic review refused this: ${refusal}`;
-      if (previous) this.state.items[index] = item;
-      else this.state.items.push(item);
+      this.items.upsert(item);
     }
     if (completed && raw.status !== 'inProgress') {
       const url =
@@ -755,7 +755,7 @@ export class CodexChat {
         method === 'item/commandExecution/requestApproval' ||
         method === 'item/fileChange/requestApproval'
       ) {
-        const item = this.state.items.find((i) => i.id === params.itemId);
+        const item = this.items.get(string(params.itemId));
         this.state.requests.push({
           id,
           since: Date.now(),
@@ -840,10 +840,10 @@ export class CodexChat {
     ) {
       const id = string(params.itemId);
       const reply = method === 'item/agentMessage/delta';
-      let item = this.state.items.find((i) => i.id === id);
+      let item = this.items.get(id);
       if (!item) {
         item = { id, kind: reply ? 'assistant' : 'tool', text: '' };
-        this.state.items.push(item);
+        this.items.upsert(item);
       }
       const text = item.text + string(params.delta);
       item.text = reply ? text : keepOutputEnd(text);

@@ -105,9 +105,7 @@ export function createBuildUp(options: {
     if (ranges.length > 1 || topShows() || options.readingBack()) onCleanup(whenIdle(addStep));
   });
   return {
-    shows: (index: number) => built().some(({ start, end }) => index >= start && index < end),
-    /** Whether entries are missing from `index` on, below others that are there. */
-    gapAt: (index: number) => built().some(({ end }) => index === end),
+    ranges: built,
     /** Has the entries around `index` in the page now, e.g. to jump to one. */
     buildAround: (index: number) =>
       ask({ start: Math.max(0, index - STEP / 2), end: index + STEP }),

@@ -733,6 +733,12 @@ describe('Codex chat app-server protocol', () => {
     ]);
     expect(h.messages[2]).toMatchObject({ params: { threadId: 'saved-thread' } });
     expect(h.chat.state.items[0]?.text).toBe('Earlier reply');
+    h.receive({ method: 'item/agentMessage/delta', params: { itemId: 'b', delta: 'Next' } });
+    h.receive({ method: 'item/agentMessage/delta', params: { itemId: 'a', delta: '!' } });
+    expect(h.chat.state.items).toMatchObject([
+      { id: 'a', text: 'Earlier reply!' },
+      { id: 'b', text: 'Next' },
+    ]);
     h.chat.stop();
   });
 

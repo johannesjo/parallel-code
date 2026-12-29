@@ -388,14 +388,33 @@ function TranscriptEntry(
 export function Transcript(props: TranscriptProps & TranscriptPlacement) {
   let top!: HTMLDivElement;
   let log!: HTMLDivElement;
-  const latestTour = createMemo(() => props.state.items.findLast(publishedTour));
-  const { shows, gapAt, buildAround } = createBuildUp({
+  const latestTour = createMemo(
+    () => props.onOpenTour && props.state.items.findLast(publishedTour),
+  );
+  const { ranges, buildAround } = createBuildUp({
     top: () => top,
     log: () => log,
     count: () => props.state.items.length,
     groupStart: (index) => runStart(props.state.items, index, props.quiet),
     readingBack: () => props.readingBack,
     addAbove: (change) => props.addAbove(change),
+  });
+  // Give For only the entries we need. A Show per hidden message would still mount
+  // thousands of reactive owners. Key by the item itself so adding earlier entries
+  // preserves open groups and selections, and keep the original indices for runs.
+  const visible = createMemo(() => {
+    const items = props.state.items;
+    const rows: (ChatItem | null)[] = [];
+    const indices: number[] = [];
+    for (const { start, end } of ranges()) {
+      const stop = Math.min(end, items.length);
+      for (let i = start; i < stop; i++) {
+        indices[rows.length] = i;
+        rows.push(items[i]);
+      }
+      if (end < items.length) rows.push(null);
+    }
+    return { rows, indices };
   });
   const build = (id: string) => {
     const index = props.state.items.findIndex((item) => item.id === id);
@@ -432,19 +451,19 @@ export function Transcript(props: TranscriptProps & TranscriptPlacement) {
             </div>
           }
         >
-          <For each={props.state.items}>
-            {(item, index) => (
-              <Show
-                when={shows(index())}
-                fallback={
-                  <Show when={gapAt(index())}>
-                    <div class="chat-gap">Loading messages…</div>
-                  </Show>
-                }
-              >
-                <TranscriptEntry {...props} item={item} index={index()} latestTour={latestTour()} />
-              </Show>
-            )}
+          <For each={visible().rows}>
+            {(item, index) => {
+              if (!item) return <div class="chat-gap">Loading messages…</div>;
+              const position = createMemo(() => visible().indices[index()]);
+              return (
+                <TranscriptEntry
+                  {...props}
+                  item={item}
+                  index={position()}
+                  latestTour={latestTour()}
+                />
+              );
+            }}
           </For>
           <Show when={props.pending}>
             {(pending) => (

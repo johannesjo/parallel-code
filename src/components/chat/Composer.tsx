@@ -23,6 +23,7 @@ export interface ChatHistoryEntry {
 
 export interface ComposerProps {
   composer: ComposerState;
+  runningShell: boolean;
   agentName: string;
   state: AgentChatState;
   draft: string;
@@ -229,10 +230,7 @@ export function Composer(props: ComposerProps) {
         : 'Uses your local shell permissions.';
     return `${sendLabel()} in this worktree (Enter). ${hint}`;
   };
-  const stopLabel = () =>
-    props.state.items.some((item) => item.kind === 'shell' && item.activity?.status === 'running')
-      ? 'Stop command'
-      : 'Stop response';
+  const stopLabel = () => (props.runningShell ? 'Stop command' : 'Stop response');
   // A shell command leaves attachments for the next message, so only the command counts.
   const hasContent = () =>
     c.shellMode()

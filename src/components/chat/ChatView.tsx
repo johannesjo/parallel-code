@@ -165,15 +165,12 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     ),
   );
   // Reloaded commands are never running, so only one the user starts scrolls the log.
-  createEffect(
-    on(
-      () =>
-        chat.state.items.some(
-          (item) => item.kind === 'shell' && item.activity?.status === 'running',
-        ),
-      (running) => running && toLatest(),
-    ),
+  const runningShell = createMemo(
+    () =>
+      chat.state.status === 'working' &&
+      chat.state.items.some((item) => item.kind === 'shell' && item.activity?.status === 'running'),
   );
+  createEffect(on(runningShell, (running) => running && toLatest()));
   const pendingRequest = () => {
     const cards = [...(root?.querySelectorAll('.chat-request') ?? [])];
     return cards.find(writtenAnswer) ?? cards[0];
@@ -292,6 +289,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
         </div>
         <Composer
           composer={composer}
+          runningShell={runningShell()}
           agentName={chat.agentName}
           state={chat.state}
           draft={chat.draft}

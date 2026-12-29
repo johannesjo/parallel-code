@@ -819,6 +819,28 @@ describe('Claude chat adapter', () => {
     expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
   });
 
+  it('updates a tool in its new position after an earlier message was superseded', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit({ type: 'user', uuid: 'gone', message: { content: 'Old prompt' } });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'kept',
+      message: {
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'result',
+      supersedes: ['gone'],
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'README.md' }] },
+    });
+    expect(h.chat.state.items).toMatchObject([
+      { id: 'tool', text: 'README.md', activity: { command: 'ls', status: 'completed' } },
+    ]);
+  });
+
   it('removes the thinking of a reply it supersedes', async () => {
     const h = harness();
     await h.chat.start();

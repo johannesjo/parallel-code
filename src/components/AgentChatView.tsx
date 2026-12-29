@@ -3,6 +3,7 @@ import {
   applyChatStatePatch,
   isChatStatePatch,
   type ChatStateMessage,
+  type ChatStatePatch,
 } from '../../electron/shared/chat-patch';
 import { frontDeskFor } from '../store/project-chat-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
@@ -11,7 +12,7 @@ import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-m
 import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import { editAsDocument } from '../documents/store';
 import { isEditableDocumentPath } from '../lib/document-path';
-import { reconcile } from 'solid-js/store';
+import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -62,6 +63,25 @@ import './AgentChatView.css';
 
 // Reopening a pane reattaches to its agent, including a first prompt still in flight.
 const initialPromptReceipts = new Map<string, Promise<void>>();
+
+/** Most streaming patches keep the same items in the same order. Check raw IDs,
+ *  then reconcile just the changes and reuse the store's array for the rest. */
+function applyStreamPatch(agentId: string, patch: ChatStatePatch) {
+  const current = store.agents[agentId]?.chatState;
+  if (!current) return;
+  const items = current.items;
+  if (
+    items.length !== patch.itemIds.length ||
+    unwrap(items).some((item, index) => item.id !== patch.itemIds[index])
+  )
+    return applyChatStatePatch(current, patch);
+  const changed = new Map(patch.items.map((item) => [item.id, item]));
+  patch.itemIds.forEach((id, index) => {
+    const item = changed.get(id);
+    if (item) setStore('agents', agentId, 'chatState', 'items', index, reconcile(item));
+  });
+  return { ...patch.state, items };
+}
 
 function projectChatWelcome(task: Task) {
   if (!isKanbanAgentTaskId(task.id)) return undefined;
@@ -126,14 +146,10 @@ export function AgentChatView(props: {
   const channel = new Channel<ChatStateMessage>();
   channel.onmessage = (message) => {
     if (disposed || !store.agents[props.agentId]) return;
-    // Not unwrapped: `reconcile` goes through every raw object it is given, in depth, but
-    // stops at the store's own. Raw, each piece of a reply would cost the whole conversation.
-    const next = isChatStatePatch(message)
-      ? applyChatStatePatch(store.agents[props.agentId]?.chatState, message)
-      : message;
-    // A patch on a state this view no longer has: the backend's next full state repairs it.
-    if (!next) return;
     batch(() => {
+      const next = isChatStatePatch(message) ? applyStreamPatch(props.agentId, message) : message;
+      // A patch on a state this view no longer has: the backend's next full state repairs it.
+      if (!next) return;
       if (next.printedPrUrl) noteAgentPrUrl(props.agentId, props.task.id, next.printedPrUrl);
       // A `!` command starts a conversation as surely as a message does.
       const firstPrompt = next.items.find((item) => item.kind === 'user' || item.kind === 'shell');
