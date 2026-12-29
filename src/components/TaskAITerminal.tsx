@@ -811,10 +811,8 @@ function AgentTerminalPane(props: {
   );
   let terminalFocus: (() => void) | undefined;
   let chatFocus: (() => void) | undefined;
-  const focusCurrentView = () => {
-    if (isAgentChat(props.task, props.agentId)) chatFocus?.();
-    else terminalFocus?.();
-  };
+  const focusCurrentView = () =>
+    (isAgentChat(props.task, props.agentId) ? chatFocus : terminalFocus)?.();
   createEffect(() => {
     if (!isAgentChat(props.task, props.agentId)) setTerminalOpened(true);
   });
@@ -959,6 +957,7 @@ function AgentTerminalPane(props: {
                 }
                 onReady={(focus) => {
                   chatFocus = focus;
+                  onCleanup(() => (chatFocus = undefined));
                   props.onReady(props.agentId, focusCurrentView);
                 }}
               />
@@ -1073,6 +1072,7 @@ function AgentTerminalPane(props: {
                     onPromptDetected={(text) => setLastPrompt(props.task.id, text, props.agentId)}
                     onReady={(focusFn) => {
                       terminalFocus = focusFn;
+                      onCleanup(() => (terminalFocus = undefined));
                       props.onReady(a().id, focusCurrentView);
                     }}
                     onTranscriptMarksReady={props.onTranscriptMarksReady}

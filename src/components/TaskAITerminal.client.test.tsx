@@ -14,7 +14,7 @@ import { closeAgentInTask, resumeAgentWithFlags } from '../store/agents';
 import { resumeAgentSession } from '../store/sessions';
 import { sendPrompt } from '../store/tasks';
 import { triggerAction } from '../store/focus';
-import { setTaskFocusedPanel } from '../store/focused-panel';
+import { setTaskFocusedPanel, triggerFocus } from '../store/focused-panel';
 import { borrowTaskTerminal, registerTaskTerminal } from '../lib/task-terminal-host';
 import { documentAgentTaskId } from '../documents/task-id';
 import type { Project } from '../store/types';
@@ -1013,6 +1013,28 @@ it('shows a suspended agent as suspended, starts nothing, and starts it on Resum
   expect(mocks.terminalMounts).toHaveBeenCalledTimes(1);
   expect(badge()).toBeNull();
 });
+
+it.each(['terminal', 'chat'] as const)(
+  'releases the %s focus callback when its view is disposed',
+  async (view) => {
+    setStore('tasks', 'task', 'mainAgentView', view);
+    if (view === 'chat')
+      setStore('agents', 'agent', 'chatState', { status: 'ready', items: [], requests: [] });
+    mount();
+    const field = host.querySelector<HTMLElement>(
+      view === 'terminal' ? '[data-testid="terminal"]' : 'textarea',
+    );
+    if (!field) throw new Error('Missing focus target');
+    const focus = vi.spyOn(field, 'focus');
+    triggerFocus('task:ai-terminal:agent');
+    await vi.waitFor(() => expect(focus).toHaveBeenCalled());
+    suspend();
+    expect(field.isConnected).toBe(false);
+    focus.mockClear();
+    triggerFocus('task:ai-terminal:agent');
+    expect(focus).not.toHaveBeenCalled();
+  },
+);
 
 it('keeps the suspended badge neutral, unlike a failed exit', () => {
   suspend();
