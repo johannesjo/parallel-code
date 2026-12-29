@@ -165,8 +165,10 @@ A small queue of its own in the consult service, not peer messages:
 **Phase 1 as built** differs from the steps above:
 
 - Consults reuse the ask-code runner (`electron/ipc/ask-code.ts`) with their own request registry and caps, instead of moving the headless code to `electron/headless/`. Documents and annotations are unchanged.
-- The `consult` tool takes only `agent`, `question` and `requestId`; `includeDiff` and `files` were dropped, since the consulted agent can read the worktree itself.
-- The tool descriptions carry the guidance (don't run the other CLI in the shell, wait for the notice, treat the answer as an opinion); the session instructions are unchanged.
+- The `consult` tool takes `agent`, `question` and `requestId`. For reviews the caller should include the requirements and relevant diff in the question. Claude can read the worktree but cannot run `git diff`.
+- Task sessions launched with consults get an early instruction to use them for cross-model reviews and second opinions. Project chat keeps its own routing to the strategist.
+- `consult_result` reads immediately by default. The task UI keeps the original question and diff, so the tool omits them from its reply. With `waitMs` it waits up to 30 seconds for an answer, failure or cancellation. If still running, it returns just the ID and state. The caller can wait again with the same ID. Stopping a wait leaves the consult running.
+- When the asking agent reads a finished result, the app clears any pending notice. A read by another agent in the same task leaves the notice in place. If closing the task interrupts a wait, the cancellation notice stays available to a restarted agent.
 - Claude consults print plain text (`--output-format text`), not stream-json; the strip shows no elapsed time.
 - A Codex consult answers with Codex's final message only; its earlier progress notes are dropped. A failed Claude run whose whole output is one line, with nothing on stderr, reports that line as the reason, since Claude prints login errors there. A timed-out Codex consult keeps no partial text.
 - Codex consults are refused on Windows until its read-only sandbox is checked there.

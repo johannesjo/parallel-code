@@ -54,7 +54,7 @@ export async function deliverConsultNotice(
   delivering.add(notice.agentId);
   try {
     const assertCurrent = () => {
-      if (!service.pendingNotice(consultId)) throw new Error('Consult notice was withdrawn');
+      if (!service.canSubmitNotice(consultId)) throw new Error('Consult notice was withdrawn');
     };
     const written = await writeAgentPrompt(notice.agentId, notice.text, assertCurrent, () =>
       service.setNotice(consultId, 'delivered'),

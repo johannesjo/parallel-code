@@ -6,8 +6,8 @@ export type ConsultAgent = 'claude' | 'codex';
 export type ConsultState = 'running' | 'answered' | 'failed' | 'cancelled';
 
 /**
- * Whether the asking agent still needs to hear how its consult ended: `pending` until the
- * one-line notice is typed into its terminal, `dropped` when its session ended first.
+ * A notice is pending until sent, dropped if the session ends first, or no longer
+ * needed (`none`) if the asking agent reads the result itself.
  */
 export type ConsultNotice = 'none' | 'pending' | 'delivered' | 'dropped' | 'failed';
 
@@ -31,6 +31,7 @@ export interface ConsultView {
 }
 
 export const CONSULT_LIMITS = {
+  waitMs: 30_000,
   questionChars: 64_000,
   answerChars: 200_000,
   errorChars: 4_000,

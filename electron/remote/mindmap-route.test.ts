@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createMindMap, applyMapOperations } from '../shared/mindmap.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { MCPClient } from '../mcp/client.js';
+import { ConsultService, type ConsultCaller } from '../mcp/consult.js';
 import { getAgentMeta } from '../ipc/pty.js';
 import { startRemoteServer } from './server.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
@@ -96,7 +97,7 @@ const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOff
   message: 'Nothing was added yet.',
 }));
 const consult = vi.fn(
-  async (_taskId: string, _agentId: string, _body: unknown): Promise<unknown> => ({
+  async (_caller: ConsultCaller, _body: unknown): Promise<unknown> => ({
     consultId: 'c1',
     state: 'running',
   }),
@@ -495,7 +496,10 @@ it("consults only for the calling agent's own task, and passes on the service's 
     state: 'running',
   });
   // The caller is the token's own agent, never one named in the request.
-  expect(consult).toHaveBeenCalledWith('task-1', 'agent-1', body);
+  expect(consult).toHaveBeenCalledWith(
+    expect.objectContaining({ taskId: 'task-1', agentId: 'agent-1' }),
+    body,
+  );
   await expect(client.consult('task-2', body)).rejects.toThrow('403');
   const endpoint = `http://127.0.0.1:${server.port}/api/consults/task-1`;
   const get = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
@@ -520,6 +524,65 @@ it("consults only for the calling agent's own task, and passes on the service's 
     body: JSON.stringify(body),
   });
   expect(busy.status).toBe(429);
+});
+
+function waitForDisconnect({ signal }: ConsultCaller) {
+  return new Promise((resolve) => signal?.addEventListener('abort', () => resolve({})));
+}
+
+it('limits only timed consult waits and releases a slot when the client disconnects', async () => {
+  const read = { action: 'result', consultId: 'c1' };
+  const wait = { ...read, waitMs: 30_000 };
+  const controllers = Array.from({ length: 4 }, () => new AbortController());
+  const pending = controllers.map(({ signal }) => {
+    consult.mockImplementationOnce(waitForDisconnect);
+    return client.consult('task-1', wait, signal);
+  });
+  try {
+    await vi.waitFor(() => expect(consult).toHaveBeenCalledTimes(4));
+    await expect(client.consult('task-1', wait)).rejects.toThrow('429');
+    await client.consult('task-1', read);
+    await client.consult('task-1', { action: 'cancel', consultId: 'c1' });
+    controllers[0].abort();
+    await expect(pending[0]).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.waitFor(() =>
+      expect(consult.mock.calls.some(([caller]) => caller.signal?.aborted)).toBe(true),
+    );
+    await client.consult('task-1', wait);
+  } finally {
+    for (const controller of controllers) controller.abort();
+    await Promise.allSettled(pending);
+  }
+});
+
+it('does not give a replaced agent session the result or let it clear the notice', async () => {
+  let answer = () => {};
+  const service = new ConsultService({
+    resolve: async () => ({ cwd: reportDirectory }),
+    run: (_run, send) => {
+      answer = () => {
+        send({ type: 'chunk', text: 'Ready.' });
+        send({ type: 'done', exitCode: 0 });
+      };
+    },
+    isTaskClosing: () => false,
+    changed: () => {},
+    cancel: () => {},
+  });
+  const owner = { taskId: 'task-1', agentId: 'agent-1' };
+  const { consultId } = await service.start(owner, {
+    agent: 'claude',
+    question: 'Review?',
+    requestId: 'r1',
+  });
+  consult.mockImplementationOnce((caller) => service.result(caller, consultId, 30_000));
+  const pending = client.consult('task-1', { action: 'result', consultId, waitMs: 30_000 });
+  await vi.waitFor(() => expect(consult).toHaveBeenCalledOnce());
+  server.unregisterCanvasAgent(owner.agentId);
+  server.registerCanvasAgent(owner.taskId, owner.agentId);
+  answer();
+  await expect(pending).rejects.toThrow('403');
+  expect(service.pendingNotice(consultId)?.agentId).toBe(owner.agentId);
 });
 
 it('publishes a tour for the owning task only and validates the payload', async () => {
@@ -624,9 +687,8 @@ it('keeps canvas credentials valid when remote access changes the listening inte
   expect(await client.readMindMap('task-1')).toEqual(map);
 });
 
-it('serves discoverable tools over real MCP stdio and reflects subsequent manual edits', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'mindmap-mcp-smoke-'));
-  const binary = join(directory, 'server.cjs');
+function stdioTransport(...extraArgs: string[]) {
+  const binary = join(reportDirectory, 'server.cjs');
   buildSync({
     entryPoints: ['electron/mcp/server.ts'],
     outfile: binary,
@@ -635,8 +697,7 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
     format: 'cjs',
     logLevel: 'silent',
   });
-  const mcp = new Client({ name: 'mindmap-smoke', version: '1.0.0' });
-  const transport = new StdioClientTransport({
+  return new StdioClientTransport({
     command: process.execPath,
     args: [
       binary,
@@ -645,11 +706,38 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       '--task-id',
       'task-1',
       '--canvas-only',
+      ...extraArgs,
     ],
     env: { NODE_ENV: 'production', PARALLEL_CODE_MCP_TOKEN: token },
   });
+}
+
+it('stops a consult wait when the client closes MCP stdin', async () => {
+  const mcp = new Client({ name: 'consult-smoke', version: '1.0.0' });
+  consult.mockImplementationOnce(waitForDisconnect);
   try {
-    await mcp.connect(transport);
+    await mcp.connect(stdioTransport('--consult-tools'));
+    expect(mcp.getInstructions()).toContain('use consult and consult_result');
+    const pending = mcp
+      .callTool({
+        name: 'consult_result',
+        arguments: { consultId: 'c1', waitMs: 30_000 },
+      })
+      .catch(() => undefined);
+    await vi.waitFor(() => expect(consult).toHaveBeenCalledOnce());
+    const closing = mcp.close();
+    // EOF must cancel the wait before the SDK resorts to killing the subprocess.
+    await vi.waitFor(() => expect(consult.mock.calls[0][0].signal?.aborted).toBe(true));
+    await Promise.all([closing, pending]);
+  } finally {
+    await mcp.close();
+  }
+});
+
+it('serves discoverable tools over real MCP stdio and reflects subsequent manual edits', async () => {
+  const mcp = new Client({ name: 'mindmap-smoke', version: '1.0.0' });
+  try {
+    await mcp.connect(stdioTransport());
     expect(mcp.getInstructions()).toContain('Reasoning graph');
     expect((await mcp.listTools()).tools.map((tool) => tool.name)).toEqual([
       'mindmap_read',
@@ -720,7 +808,6 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
     expect(staleReport.isError).toBe(true);
   } finally {
     await mcp.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 

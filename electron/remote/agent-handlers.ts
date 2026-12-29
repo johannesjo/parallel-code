@@ -17,7 +17,7 @@ import { FINISH_REQUEST_LIMITS, parseFinishRequest } from '../shared/finish-requ
 import { MEMORY_LIMITS, parseMemoryProposal } from '../shared/memory.js';
 import { LIBRARY_AGENT_LIMITS, parseLibraryAgentRequest } from '../shared/library.js';
 import type { AgentRequest } from './agent-request.js';
-import { readJsonBody } from './http-helpers.js';
+import { abortOnClientClose, readJsonBody } from './http-helpers.js';
 
 type AgentHandler = (ctx: AgentRequest) => void;
 
@@ -218,11 +218,39 @@ export const updateMindMap = answered(async ({ opts, req, taskId }) => {
 });
 
 /** Ask another agent. The notice goes to the asking agent's terminal or chat. */
-export function askAnotherAgent({ opts, req, reply, taskId, agent }: AgentRequest): void {
+export function askAnotherAgent({
+  opts,
+  req,
+  res,
+  reply,
+  taskId,
+  agent,
+  canvasAgents,
+}: AgentRequest): void {
   const { consult } = opts;
   if (!consult || !agent) return reply(503, { error: 'Consults unavailable' });
+  const { agentId, record } = agent;
+  const caller = {
+    taskId,
+    agentId,
+    signal: abortOnClientClose(res),
+    assertCurrent() {
+      if (canvasAgents.get(agentId) !== record || !canvasAgents.isActive([agentId, record]))
+        throw httpError(403, 'Agent session expired.');
+    },
+  };
   void readJsonBody(req, CONSULT_MAX_BODY_BYTES)
-    .then((body) => consult(taskId, agent.agentId, body))
+    .then(async (body) => {
+      caller.assertCurrent();
+      if (body.action !== 'result' || !body.waitMs) return consult(caller, body);
+      const release = canvasAgents.acquireSlot(`consult:${agentId}`);
+      if (!release) throw httpError(429, 'Too many concurrent consult waits.');
+      try {
+        return await consult(caller, body);
+      } finally {
+        release();
+      }
+    })
     .then((result) => reply(200, result))
     .catch((err) =>
       reply(canvasErrorStatus(err), { error: err instanceof Error ? err.message : String(err) }),

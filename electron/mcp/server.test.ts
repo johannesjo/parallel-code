@@ -47,7 +47,9 @@ describe('consult tools', () => {
 
   it('send only the known fields to the task-scoped route', async () => {
     const client = consultClient();
+    const { signal } = new AbortController();
     const context = {
+      signal,
       client,
       taskId: 'task-1',
       coordinatorId: '',
@@ -61,22 +63,39 @@ describe('consult tools', () => {
       extra: 'dropped',
     });
     expect(started).not.toHaveProperty('isError');
-    expect(client.consult).toHaveBeenCalledWith('task-1', {
-      action: 'start',
-      agent: 'codex',
-      question: 'Q',
-      requestId: 'r1',
-    });
-    await handleMCPToolCall(context, 'consult_result', { consultId: 'c1' });
-    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
-      action: 'result',
+    expect(client.consult).toHaveBeenCalledWith(
+      'task-1',
+      {
+        action: 'start',
+        agent: 'codex',
+        question: 'Q',
+        requestId: 'r1',
+      },
+      signal,
+    );
+    await handleMCPToolCall(context, 'consult_result', {
       consultId: 'c1',
+      waitMs: 10_000,
+      agentId: 'ignored',
     });
+    expect(client.consult).toHaveBeenLastCalledWith(
+      'task-1',
+      {
+        action: 'result',
+        consultId: 'c1',
+        waitMs: 10_000,
+      },
+      signal,
+    );
     await handleMCPToolCall(context, 'consult_cancel', { consultId: 'c1' });
-    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
-      action: 'cancel',
-      consultId: 'c1',
-    });
+    expect(client.consult).toHaveBeenLastCalledWith(
+      'task-1',
+      {
+        action: 'cancel',
+        consultId: 'c1',
+      },
+      signal,
+    );
   });
 
   it('parses the launch flag', () => {

@@ -44,7 +44,10 @@ export interface ToolDef {
 }
 
 export const APP_TASK_INSTRUCTIONS =
-  'You are running inside Parallel Code. When the user asks to create a Parallel Code task (or PC task), use this server’s create_task MCP tool. It creates a visible task in the app with its own Git worktree and agent terminal. Native sub-agent tools such as spawn_agent do not create Parallel Code tasks and must not substitute for this request. Only report a task as created after create_task succeeds and returns its taskId. If the tool is missing or rejected, explain the limitation instead of silently using a native sub-agent. Task creation requires orchestration enabled in Settings, a top-level task (worktree or direct) or project page agent, and an app-managed MCP session. After enabling tools, restart and resume the session where supported.';
+  'You are running inside Parallel Code. When the user asks to create a Parallel Code task (or PC task), use this server’s create_task MCP tool. It creates a visible task with its own Git worktree and agent terminal. Never substitute native sub-agents such as spawn_agent for a PC task. Report creation only after create_task succeeds and returns a taskId. If unavailable or rejected, explain why. Creation requires orchestration enabled in Settings, a top-level task (worktree or direct) or project page agent, and an app-managed MCP session. After enabling tools, restart and resume where supported.';
+
+const CONSULT_INSTRUCTIONS =
+  'For reviews or second opinions from Claude Code or Codex, use consult and consult_result. Do not launch the reviewer in a shell.';
 
 /**
  * Clients such as Claude Code defer tool descriptions, so without this no agent
@@ -1158,25 +1161,22 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
 }
 
 /**
- * Server instructions, most specific first: Claude Code truncated them at 2048 characters
- * (observed in 2.1.x; later versions deliver more), so role guidance must not trail the
- * generic app and canvas text (the canvas text is also sent with chat prompts that mention
- * a canvas). The confidence line already falls past 2048 for a top-level task with peers.
- * Current versions cut at 4096, which the long canvas text crosses, so it goes last.
+ * Keep role, task and consult guidance within the first 2048 characters for older
+ * Claude Code clients. Current clients cut at 4096, so the canvas text goes last.
  */
 export function serverInstructions(options: {
   taskId: string;
   coordinatorId: string;
   canvasOnly: boolean;
   sessionCapabilities?: SessionCapabilities;
+  consultTools?: boolean;
 }): string {
   const { taskId, coordinatorId, canvasOnly, sessionCapabilities } = options;
   return [
     ...(isGitHubAgentTaskId(taskId) ? [GITHUB_AGENT_INSTRUCTIONS] : []),
     ...(sessionCapabilities ? [sessionInstructions(sessionCapabilities)] : []),
     APP_TASK_INSTRUCTIONS,
-    // After the role and app text, which fill the old 2048-character cut; the tool's own
-    // description says the same, so a client that cuts there still learns it.
+    ...(options.consultTools && hasTaskSuggestionTools(taskId) ? [CONSULT_INSTRUCTIONS] : []),
     ...(isKanbanAgentTaskId(taskId) ? [DECISION_FLAG_INSTRUCTIONS] : []),
     ...(hasCanvasTools(taskId, coordinatorId, canvasOnly) ? [CONFIDENCE_INSTRUCTIONS] : []),
     ...(hasTaskSuggestionTools(taskId) ? [TASK_SUGGESTION_INSTRUCTIONS] : []),

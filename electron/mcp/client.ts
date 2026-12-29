@@ -280,8 +280,15 @@ export class MCPClient {
   }
 
   /** Start, read or cancel a consult; the server ties it to this session's own agent. */
-  async consult(taskId: string, body: Record<string, unknown>): Promise<unknown> {
-    return this.taskOwnerRequest('POST', `/api/consults/${encodeURIComponent(taskId)}`, body);
+  async consult(
+    taskId: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
+    return this.request('POST', `/api/consults/${encodeURIComponent(taskId)}`, body, {
+      owner: true,
+      signal,
+    });
   }
 
   async requestFinish(taskId: string, input: FinishRequestInput): Promise<FinishRequestResult> {

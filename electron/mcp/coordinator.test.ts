@@ -2200,7 +2200,7 @@ describe('Coordinator land_self', () => {
 
       expect(coordinator.getTask('task-1')).toBeDefined();
       expect(stopped).toEqual(['consult-1']);
-      expect(consults.result('task-1', 'consult-1')).toMatchObject({ state: 'cancelled' });
+      expect(consults.list('task-1')[0]).toMatchObject({ state: 'cancelled' });
       expect(consults.pendingNotice('consult-1')).toMatchObject({
         agentId: asking.agentId,
         text: expect.stringContaining('was cancelled because the task was being closed'),

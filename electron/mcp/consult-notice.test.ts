@@ -110,6 +110,39 @@ describe('deliverConsultNotice', () => {
     expect(s.setNotice).toHaveBeenCalledWith('c-ready', 'delivered');
   });
 
+  it.each([false, true])(
+    'can submit a pasted notice after a read unless the task is closing (closing=%s)',
+    async (closing) => {
+      let isClosing = false;
+      const s = new ConsultService({
+        resolve: async () => ({ cwd: '/work/tree' }),
+        run: (_run, send) => send({ type: 'done', exitCode: 1 }),
+        isTaskClosing: () => isClosing,
+        cancel: vi.fn(),
+        changed: vi.fn(),
+      });
+      const caller = { taskId: 't1', agentId: 'a1' };
+      const { consultId } = await s.start(caller, {
+        agent: 'codex',
+        question: 'Review?',
+        requestId: 'r1',
+      });
+      readyTerminal();
+      let submitted = false;
+      vi.mocked(writeAgentPrompt).mockImplementationOnce(async (_id, _text, assertCurrent) => {
+        assertCurrent();
+        await s.result(caller, consultId);
+        isClosing = closing;
+        assertCurrent();
+        submitted = true;
+        return true;
+      });
+      for (const now of [0, 1000, 1500]) await deliverConsultNotice(s, consultId, now);
+      expect(writeAgentPrompt).toHaveBeenCalledOnce();
+      expect(submitted).toBe(!closing);
+    },
+  );
+
   it('restarts the wait when the agent gets busy again', async () => {
     const s = service();
     readyTerminal();
@@ -226,8 +259,10 @@ describe('deliverConsultNotice', () => {
       await deliverConsultNotice(s, close.consultId, 500);
       expect(c.send).toHaveBeenCalledOnce();
       expect(c.send).toHaveBeenCalledWith(expect.stringContaining(close.consultId));
-      expect(s.result('task', close.consultId).notice).toBe('delivered');
-      expect(s.result('task', user.consultId).notice).toBe('dropped');
+      expect(s.list('task')).toMatchObject([
+        { id: user.consultId, notice: 'dropped' },
+        { id: close.consultId, notice: 'delivered' },
+      ]);
     });
 
     it('waits while the chat asks the user something', async () => {

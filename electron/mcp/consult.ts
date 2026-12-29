@@ -38,6 +38,9 @@ export interface ConsultDeps {
 export interface ConsultCaller {
   taskId: string;
   agentId: string;
+  signal?: AbortSignal;
+  /** After a wait the agent ID may belong to another session. */
+  assertCurrent?: () => void;
 }
 
 export interface PendingNotice {
@@ -56,6 +59,7 @@ interface ConsultRecord extends ConsultView {
   errorText: string;
   lookupChat?: () => AgentChat | undefined;
   pending?: PendingNotice;
+  waiters: Set<() => void>;
 }
 
 export class ConsultError extends Error {
@@ -131,6 +135,7 @@ export class ConsultService {
       startedAt: this.now(),
       notice: 'none',
       errorText: '',
+      waiters: new Set(),
     };
     // Reserved before resolving, so a concurrent retry finds it and caps count it.
     this.records.set(record.id, record);
@@ -152,7 +157,7 @@ export class ConsultService {
         (msg) => this.onMessage(record, msg),
       );
     } catch (error) {
-      this.records.delete(record.id);
+      this.forget(record);
       throw error instanceof ConsultError
         ? error
         : new ConsultError(error instanceof Error ? error.message : String(error), 403);
@@ -162,12 +167,46 @@ export class ConsultService {
     return { consultId: record.id, state: record.state };
   }
 
-  result(taskId: string, consultId: unknown): Omit<ConsultView, 'taskId' | 'callerAgentId'> {
+  async result(
+    { taskId, agentId, signal, assertCurrent }: ConsultCaller,
+    consultId: unknown,
+    waitMs: unknown = 0,
+  ): Promise<Omit<ConsultView, 'taskId' | 'callerAgentId' | 'question'>> {
     const r = this.find(taskId, consultId);
+    if (
+      typeof waitMs !== 'number' ||
+      !Number.isInteger(waitMs) ||
+      waitMs < 0 ||
+      waitMs > CONSULT_LIMITS.waitMs
+    )
+      throw new ConsultError(`waitMs must be an integer from 0 to ${CONSULT_LIMITS.waitMs}.`);
+    signal?.throwIfAborted();
+    const waited = waitMs > 0 && r.state === 'running';
+    if (waited) {
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', wake);
+          r.waiters.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, waitMs);
+        r.waiters.add(wake);
+        signal?.addEventListener('abort', wake, { once: true });
+      });
+      // A disconnected reader must leave the notice for the caller's next turn.
+      signal?.throwIfAborted();
+      assertCurrent?.();
+      if (this.records.get(r.id) !== r)
+        throw new ConsultError('No such consult in this task.', 404);
+    }
+    // Closing also stops the caller. A wait ended by that close can resolve before the
+    // socket disconnects. Keep the notice for a restarted agent if the task stays.
+    const stopping = r.cancelledBy === 'close' && (waited || this.deps.isTaskClosing(taskId));
+    if (r.callerAgentId === agentId && !stopping) this.setNotice(r.id, 'none');
     return {
       id: r.id,
       agent: r.agent,
-      question: r.question,
       state: r.state,
       startedAt: r.startedAt,
       endedAt: r.endedAt,
@@ -201,7 +240,7 @@ export class ConsultService {
     for (const r of [...this.records.values()]) {
       if (r.taskId !== taskId) continue;
       if (r.state === 'running') this.deps.cancel(r.id);
-      this.records.delete(r.id);
+      this.forget(r);
     }
     this.emit(taskId);
   }
@@ -216,6 +255,7 @@ export class ConsultService {
           asked: _asked,
           lookupChat: _lookupChat,
           pending: _pending,
+          waiters: _waiters,
           ...view
         }) => view,
       );
@@ -242,7 +282,13 @@ export class ConsultService {
     return r.pending;
   }
 
-  setNotice(consultId: string, notice: 'delivered' | 'dropped' | 'failed'): void {
+  /** After paste, a read must not strand the notice in the prompt. Closing still stops Enter. */
+  canSubmitNotice(consultId: string): boolean {
+    const r = this.records.get(consultId);
+    return !!r && !this.deps.isTaskClosing(r.taskId);
+  }
+
+  setNotice(consultId: string, notice: 'none' | 'delivered' | 'dropped' | 'failed'): void {
     const r = this.records.get(consultId);
     if (!r || r.notice !== 'pending') return;
     r.notice = notice;
@@ -289,6 +335,12 @@ export class ConsultService {
     r.error = error;
     if (state !== 'answered') r.answer = r.answer?.trim() ? r.answer : undefined;
     r.notice = 'pending';
+    for (const wake of r.waiters) wake();
+  }
+
+  private forget(r: ConsultRecord): void {
+    this.records.delete(r.id);
+    for (const wake of r.waiters) wake();
   }
 
   private assertCapacity(taskId: string): void {
@@ -318,7 +370,7 @@ export class ConsultService {
       (r) => r.taskId === taskId && r.state !== 'running',
     );
     for (const r of finished.slice(0, Math.max(0, finished.length - CONSULT_LIMITS.keptPerTask)))
-      this.records.delete(r.id);
+      this.forget(r);
   }
 
   private emit(taskId: string): void {

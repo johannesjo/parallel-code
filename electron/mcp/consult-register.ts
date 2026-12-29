@@ -5,7 +5,12 @@ import type { CallRenderer } from '../ipc/renderer-bridge.js';
 import { assertOptionalString, assertString, validatePath } from '../ipc/validate.js';
 import { isAskCodeEffort, isAskCodeModel } from '../shared/ask-code-models.js';
 import type { ConsultAgent } from '../shared/consult.js';
-import { ConsultError, ConsultService, type ConsultContext } from './consult.js';
+import {
+  ConsultError,
+  ConsultService,
+  type ConsultCaller,
+  type ConsultContext,
+} from './consult.js';
 import { deliverConsultNotice } from './consult-notice.js';
 
 function parseContext(value: unknown, asked: ConsultAgent): ConsultContext {
@@ -81,16 +86,21 @@ function rendererRequest(service: ConsultService, request: unknown): unknown {
 
 /** The agent-facing side: start, read or cancel the caller's own task's consults. */
 export function consultBridge(service: ConsultService) {
-  return async (taskId: string, agentId: string, body: unknown): Promise<unknown> => {
+  return async (caller: ConsultCaller, body: unknown): Promise<unknown> => {
     if (!body || typeof body !== 'object') throw new ConsultError('Invalid consult request.');
     const input = body as Record<string, unknown>;
     switch (input.action) {
       case 'start':
-        return service.start({ taskId, agentId }, input);
-      case 'result':
-        return service.result(taskId, input.consultId);
+        return service.start(caller, input);
+      case 'result': {
+        const result = await service.result(caller, input.consultId, input.waitMs);
+        // A long review may take several waits. Skip partial output between waits.
+        return input.waitMs && result.state === 'running'
+          ? { id: result.id, state: result.state }
+          : result;
+      }
       case 'cancel':
-        return { state: service.cancel(taskId, input.consultId, 'agent') };
+        return { state: service.cancel(caller.taskId, input.consultId, 'agent') };
       default:
         throw new ConsultError('Unknown consult action.');
     }

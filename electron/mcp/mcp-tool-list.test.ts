@@ -716,6 +716,26 @@ describe('serverInstructions', () => {
   // Claude Code truncates MCP server instructions at 2048 characters (observed in 2.1.x).
   const CLIENT_LIMIT = 2048;
 
+  it('routes reviews through consult early, only for tasks launched with it', () => {
+    const options = { taskId: 'task', coordinatorId: '', canvasOnly: true };
+    const enabled = { ...options, consultTools: true };
+    const instruction = 'use consult and consult_result';
+    expect(serverInstructions(options)).not.toContain(instruction);
+    expect(serverInstructions(enabled)).toContain(instruction);
+    for (const taskId of ['', 'kanban-agent-p1', 'gh-agent-p1', 'doc-agent-p1']) {
+      expect(serverInstructions({ ...enabled, taskId })).not.toContain(instruction);
+    }
+    for (const canCreate of [false, true]) {
+      const text = serverInstructions({
+        ...enabled,
+        canvasOnly: false,
+        sessionCapabilities: { profile: 'ordinary', canCreate, peers: true },
+      }).slice(0, CLIENT_LIMIT);
+      expect(text).toContain(instruction);
+      expect(text).toContain('Do not launch the reviewer in a shell.');
+    }
+  });
+
   it('keeps role and app guidance within the client limit for every session profile', () => {
     for (const profile of ['ordinary', 'child-review', 'child-automatic'] as const) {
       for (const canCreate of [false, true]) {
@@ -833,6 +853,7 @@ describe('serverInstructions', () => {
           taskId: 'task',
           coordinatorId: '',
           canvasOnly: false,
+          consultTools: true,
           sessionCapabilities: { profile: 'ordinary', canCreate, peers },
         });
         const canvasAt = text.indexOf(CANVAS_INSTRUCTIONS);

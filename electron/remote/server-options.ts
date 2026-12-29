@@ -36,6 +36,7 @@ import type {
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import type { Coordinator } from '../mcp/coordinator.js';
+import type { ConsultCaller } from '../mcp/consult.js';
 
 export interface RemoteServer {
   /** Stop transport; explicit desktop disconnect also revokes remembered phones. */
@@ -181,7 +182,7 @@ export interface StartRemoteServerOptions {
     input: ScheduleProposalInput,
   ) => Promise<ScheduleProposalResult>;
   /** Start, read or cancel a consult the agent asks another agent; the caller is its own agent. */
-  consult?: (taskId: string, agentId: string, body: unknown) => Promise<unknown>;
+  consult?: (caller: ConsultCaller, body: unknown) => Promise<unknown>;
   /** The active project memory the agent's task may see (renderer resolves the project). */
   readMemory?: (taskId: string) => Promise<unknown>;
   /** Propose a memory entry from the agent's task; the user reviews it in the app. */

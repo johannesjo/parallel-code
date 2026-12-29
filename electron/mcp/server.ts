@@ -130,7 +130,7 @@ export async function handleMCPToolCall(
   if (isConsultTool(name)) {
     if (!consultTools || !taskId)
       return toolError(`Error: '${name}' is not available to this session.`);
-    return handleConsultTool(client, taskId, name, params);
+    return handleConsultTool(client, taskId, name, params, signal);
   }
   const canvasTool = [
     'mindmap_read',
@@ -506,7 +506,13 @@ export async function handleMCPToolCall(
   }
 }
 
-async function handleConsultTool(client: MCPClient, taskId: string, name: string, params: unknown) {
+async function handleConsultTool(
+  client: MCPClient,
+  taskId: string,
+  name: string,
+  params: unknown,
+  signal?: AbortSignal,
+) {
   try {
     if (!params || typeof params !== 'object' || Array.isArray(params))
       throw new Error('Tool arguments must be an object.');
@@ -514,8 +520,10 @@ async function handleConsultTool(client: MCPClient, taskId: string, name: string
     const body =
       name === 'consult'
         ? { action: 'start', agent: p.agent, question: p.question, requestId: p.requestId }
-        : { action: name === 'consult_result' ? 'result' : 'cancel', consultId: p.consultId };
-    const result = await client.consult(taskId, body);
+        : name === 'consult_result'
+          ? { action: 'result', consultId: p.consultId, waitMs: p.waitMs }
+          : { action: 'cancel', consultId: p.consultId };
+    const result = await client.consult(taskId, body, signal);
     return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
   } catch (error) {
     return toolError(`Error: ${error instanceof Error ? error.message : String(error)}`);
@@ -635,7 +643,13 @@ async function main(): Promise<void> {
     { name: 'parallel-code', version: '1.0.0' },
     {
       capabilities: { tools: {} },
-      instructions: serverInstructions({ taskId, coordinatorId, canvasOnly, sessionCapabilities }),
+      instructions: serverInstructions({
+        taskId,
+        coordinatorId,
+        canvasOnly,
+        sessionCapabilities,
+        consultTools,
+      }),
     },
   );
 
@@ -662,6 +676,9 @@ async function main(): Promise<void> {
   });
 
   const transport = new StdioServerTransport();
+  // The SDK listens for data and errors only. EOF must abort outstanding HTTP waits
+  // before they can consume a result that no client is left to read.
+  process.stdin.once('end', () => void server.close());
   await server.connect(transport);
 }
 
