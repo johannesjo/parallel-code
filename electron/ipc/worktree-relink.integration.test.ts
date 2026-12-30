@@ -147,7 +147,6 @@ describe('relocateWorktrees', () => {
 
   it.each([
     ['names no git dir', breakGitFile],
-    ['cannot be written', (file: string) => fs.chmodSync(file, 0o444)],
     [
       'is a link',
       (file: string) => {
@@ -167,6 +166,52 @@ describe('relocateWorktrees', () => {
         host(`${old}/.worktrees/task/two`),
       ]),
     ).toEqual([null, `${moved}/.worktrees/task/two`]);
+  });
+
+  // Root writes any file, so one that cannot be written cannot be made there. Git goes through
+  // the worktrees in the order the file system lists them, so each has to be the damaged one once.
+  describe.skipIf(process.getuid?.() === 0)('when a .git file cannot be written', () => {
+    const cases = [
+      ['one', 'two'],
+      ['two', 'one'],
+    ];
+
+    it.each(cases)('finds the rest when it is that of %s', async (locked, other) => {
+      const old = makeRepo('old', ['task/one', 'task/two']);
+      const moved = path.join(dir, 'moved');
+      fs.renameSync(old, moved);
+      fs.chmodSync(path.join(moved, '.worktrees/task', locked, '.git'), 0o444);
+
+      expect(
+        await relocateWorktrees(moved, [
+          host(`${old}/.worktrees/task/${locked}`),
+          host(`${old}/.worktrees/task/${other}`),
+        ]),
+      ).toEqual([null, `${moved}/.worktrees/task/${other}`]);
+      expect(git(`${moved}/.worktrees/task/${other}`, 'branch', '--show-current')).toBe(
+        `task/${other}`,
+      );
+      expect(git(moved, 'worktree', 'list', '--porcelain')).toContain(
+        `worktree ${withGitPaths(moved)}/.worktrees/task/${other}\n`,
+      );
+    });
+
+    it.each(cases)('finds the rest when it is that of %s, of no task', async (locked, other) => {
+      const old = makeRepo('old', []);
+      const outside = path.join(dir, 'outside');
+      for (const name of ['one', 'two'])
+        git(old, 'worktree', 'add', '-q', '-b', name, path.join(outside, name));
+      const moved = path.join(dir, 'moved');
+      fs.renameSync(old, moved);
+      const lockedFile = path.join(outside, locked, '.git');
+      fs.chmodSync(lockedFile, 0o444);
+      const before = fs.readFileSync(lockedFile, 'utf8');
+
+      const place = path.join(outside, other);
+      expect(await relocateWorktrees(moved, [host(place)])).toEqual([place]);
+      expect(git(place, 'branch', '--show-current')).toBe(other);
+      expect(fs.readFileSync(lockedFile, 'utf8')).toBe(before);
+    });
   });
 
   it('refuses a folder of the same name that is no worktree', async () => {

@@ -82,22 +82,65 @@ function currentPlace(projectRoot: string, oldPath: string): string | null {
   return gitDirOf(moved) ? moved : null;
 }
 
-/**
- * Git stops at the first worktree whose `.git` file it cannot write, and may skip the rest, so
- * they get another try one by one. Not at once: git also writes into whatever is in the old
- * places of those it was not given.
- */
-async function reconnect(projectRoot: string, places: string[]): Promise<void> {
+/** Whether `git worktree repair` got through all of `places`. */
+async function repair(projectRoot: string, places: string[]): Promise<boolean> {
   try {
     await exec('git', ['worktree', 'repair', ...places], { cwd: projectRoot });
+    return true;
   } catch (err) {
     logWarn('git', 'could not reconnect every worktree of a moved project', {
       projectRoot,
       places,
       err: errMessage(err),
     });
-    if (places.length === 1) return;
-    for (const place of places) await reconnect(projectRoot, [place]);
+    return false;
+  }
+}
+
+/**
+ * Git stops at the first worktree whose `.git` file it cannot write, and may skip the rest, so
+ * they get another try one by one. Not at once: git also writes into whatever is in the old
+ * places of those it was not given.
+ */
+async function reconnect(projectRoot: string, commonDir: string, places: string[]): Promise<void> {
+  if (await repair(projectRoot, places)) return;
+  if (places.length > 1) for (const place of places) await repair(projectRoot, [place]);
+  for (const place of places) finishRepair(commonDir, place);
+}
+
+/**
+ * Writes the `.git` file of a worktree that git lists in `place` but did not get to. Git writes
+ * these files last, and for every worktree of the repository whichever it is given, so it stops
+ * at the same one each time. Since 2.48 it writes that of a given worktree first, but only if the
+ * worktree moved. (Git before 2.31 does not list one that moved with its repository in the new
+ * place, so there it stays disconnected.)
+ */
+function finishRepair(commonDir: string, place: string): void {
+  const gitFile = path.join(place, '.git');
+  try {
+    const target = gitDirOf(place);
+    if (target === null || fs.existsSync(target)) return;
+    const gitDir = path.join(commonDir, 'worktrees', path.basename(target));
+    const listed = listedFolder(gitDir);
+    if (listed === null || realOrResolved(listed) !== realOrResolved(place)) return;
+    // A link could lead out of the worktree. Windows has no flag that refuses one at open.
+    if (!fs.lstatSync(gitFile).isFile()) return;
+    overwrite(gitFile, `gitdir: ${gitDir.split(path.sep).join('/')}\n`);
+  } catch (err) {
+    logWarn('git', 'could not write the .git file of a moved worktree', {
+      place,
+      err: errMessage(err),
+    });
+  }
+}
+
+/** Not with `writeFileSync`: on Windows it cannot replace a hidden file, as git makes `.git`. */
+function overwrite(file: string, text: string): void {
+  const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+  try {
+    fs.ftruncateSync(fd, fs.writeSync(fd, text));
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -153,7 +196,7 @@ export async function relocateWorktrees(
     commonDir,
     places.filter((place) => place !== null),
   );
-  if (lost.length > 0) await reconnect(projectRoot, lost);
+  if (lost.length > 0) await reconnect(projectRoot, commonDir, lost);
   return places.map((place, i) => {
     if (place === null || !belongsTo(commonDir, place)) return null;
     const { path: oldPath, docker } = worktrees[i];
