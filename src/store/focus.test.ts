@@ -507,7 +507,7 @@ describe('focus navigation neighbor map', () => {
     expect(mockStore.sidebarFocusedTaskId).toBe('task-3');
   });
 
-  it('enters the leftmost task when moving right from the sidebar, ignoring the highlighted task', () => {
+  it('enters the highlighted task when moving right from the sidebar', () => {
     setTask('task-1');
     setTask('task-2');
     setTask('task-3');
@@ -515,6 +515,21 @@ describe('focus navigation neighbor map', () => {
     mockStore.activeTaskId = 'task-2';
     mockStore.sidebarFocused = true;
     mockStore.sidebarFocusedTaskId = 'task-3';
+
+    navigateColumn('right');
+
+    expect(mockStore.activeTaskId).toBe('task-3');
+    expect(mockStore.sidebarFocused).toBe(false);
+    expect(mockStore.focusedPanel['task-3']).toBe('ai-terminal:agent-1');
+  });
+
+  it('enters the leftmost task when moving right with no sidebar task highlighted', () => {
+    setTask('task-1');
+    setTask('task-2');
+    setTask('task-3');
+    mockStore.taskOrder = ['task-1', 'task-2', 'task-3'];
+    mockStore.activeTaskId = 'task-2';
+    mockStore.sidebarFocused = true;
 
     navigateColumn('right');
 
