@@ -13,6 +13,7 @@ import {
   projectPageOpen,
   setBoardBeforeFocus,
   sidebarLacksRoom,
+  sidebarOpen,
   type CoveredBoard,
 } from './project-pages';
 import { taskProjectFilter } from './task-project-filter';
@@ -100,13 +101,12 @@ export function setTaskViewportVisibility(entries: Record<string, TaskViewportVi
 
 /** A narrow window has a choice of its own, so it never changes the one for a wide window. */
 export function toggleSidebar(): void {
-  const hadKeyboard =
-    store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell, .sidebar-rail');
+  const hadKeyboard = store.sidebarFocused || !!document.activeElement?.closest('.sidebar-shell');
   if (sidebarLacksRoom()) setStore('sidebarInNarrowWindow', !store.sidebarInNarrowWindow);
   else setStore('sidebarVisible', !store.sidebarVisible);
-  // Both the sidebar and its narrow strip go when the other one comes. On the button in the
-  // title bar, the shortcut works again; a text field or a terminal would keep those keys.
-  if (hadKeyboard) triggerFocus('sidebar-button');
+  // On its button in the title bar, the shortcut that hid it works again. A text field or a
+  // terminal would keep those keys.
+  if (hadKeyboard && !sidebarOpen()) triggerFocus('sidebar-button');
 }
 
 export function setTerminalFont(terminalFont: string): void {

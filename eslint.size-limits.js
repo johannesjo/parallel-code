@@ -24,7 +24,7 @@ export const FILE_LIMITS = {
   'electron/mcp/coordinator/prompts.ts': 937,
   'electron/mcp/delegation.ts': 2284,
   'electron/mcp/mcp-tool-list.ts': 1263,
-  'src/App.tsx': 1437,
+  'src/App.tsx': 1427,
   'src/components/ChangedFilesList.tsx': 1428,
   'src/components/KanbanPage.tsx': 1891,
   'src/components/NewTaskPanel.tsx': 2141,

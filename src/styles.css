@@ -1972,11 +1972,7 @@ html[data-look^='islands-'] .sidebar-shell {
   box-sizing: border-box;
 }
 
-html[data-look^='islands-'] .sidebar-rail {
-  margin: 0 3px 6px 6px;
-}
-
-html[data-look^='islands-'] :is(.sidebar-panel, .sidebar-rail) {
+html[data-look^='islands-'] .sidebar-panel {
   background: var(--island-bg);
   border: 1px solid var(--island-border);
   border-radius: var(--island-radius);
@@ -5463,12 +5459,12 @@ html[data-look='islands-light'] .window-title-icon {
 
 /* Left padding keeps the centred pills clear of the workspace controls. */
 .window-titlebar > .focus-mode-task-indicators {
-  padding: 0 140px 0 270px;
+  padding: 0 140px 0 290px;
 }
 
 /* Keep clear of the macOS traffic lights. */
 .mac-titlebar-spacer > .focus-mode-task-indicators {
-  padding: 0 24px 0 320px;
+  padding: 0 24px 0 344px;
 }
 
 .focus-mode-task-indicator {
@@ -6187,6 +6183,27 @@ html[data-look='islands-light'] .window-title-icon {
   position: relative;
   z-index: 2;
   -webkit-app-region: no-drag;
+}
+
+/* What waits on the user while the sidebar, which lists it, is hidden. */
+.needs-you-button {
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.needs-you-button:hover {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
 }
 
 /* Understanding tour */
@@ -7998,12 +8015,6 @@ html[data-look^='clean'] .shell-toolbar-panel {
 
 html[data-look^='clean'] .shell-terminals-row > .shell-terminal-container {
   padding-left: 12px;
-}
-
-html[data-look^='clean'] .sidebar-rail {
-  position: relative;
-  z-index: 1;
-  border-right: 1px solid var(--hairline);
 }
 
 /* The sidebar has the same edge beside every page. Beside tasks it covers the

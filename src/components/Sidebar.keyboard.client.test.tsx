@@ -412,7 +412,7 @@ describe('the keyboard in a sidebar that hides', () => {
       toggleSidebar();
       await settled();
       expect(document.querySelector('.sidebar-panel')).toBeNull();
-      expect(document.activeElement?.getAttribute('aria-label')).toContain('Widen the sidebar');
+      expect(document.activeElement?.getAttribute('aria-label')).toContain('Show the sidebar');
       expect(taken).toEqual([]);
     } finally {
       disposeControls();

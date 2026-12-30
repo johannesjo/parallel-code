@@ -370,8 +370,7 @@ span.project-fold {
   .sidebar-attention-row,
   .sidebar-attention-more,
   .sidebar-documents-heading button,
-  .sidebar-footer-action,
-  .sidebar-rail button
+  .sidebar-footer-action
 ):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
@@ -523,87 +522,6 @@ span.project-fold {
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* The narrow strip in place of the sidebar */
-
-.sidebar-rail {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: 52px;
-  box-sizing: border-box;
-  padding: 4px 0 8px;
-}
-
-.sidebar-rail > button,
-.sidebar-rail-projects button {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  cursor: pointer;
-}
-
-.sidebar-rail > button:hover,
-.sidebar-rail-projects button:is(:hover, [aria-current='page']) {
-  background: var(--bg-hover);
-}
-
-.sidebar-rail-projects {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-height: 0;
-  width: 100%;
-  overflow: hidden auto;
-  scrollbar-width: none;
-}
-
-.sidebar-rail-tile {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--tile) 22%, transparent);
-  color: var(--fg);
-  font-size: 9px;
-  font-weight: 600;
-}
-
-/* Ringed in the panel's colour, so it stands off the tile. */
-.sidebar-rail-dot {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
-.sidebar-rail > .sidebar-rail-waiting {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
-  color: var(--warning);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.sidebar-rail > .sidebar-rail-waiting:hover {
-  background: color-mix(in srgb, var(--warning) 20%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

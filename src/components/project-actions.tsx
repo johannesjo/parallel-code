@@ -23,7 +23,7 @@ export interface ProjectActions {
   Dialogs: () => JSX.Element;
 }
 
-/** What a project can do from the sidebar and from its narrow strip. */
+/** What a project can do from the sidebar. */
 export function createProjectActions(): ProjectActions {
   const [menu, setMenu] = createSignal<{ project: Project; at: { x: number; y: number } } | null>(
     null,
