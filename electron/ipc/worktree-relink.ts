@@ -123,9 +123,11 @@ function finishRepair(commonDir: string, place: string): void {
     const gitFile = path.join(place, '.git');
     // A link can lead out of the worktree. O_NOFOLLOW closes the gap between this and the write.
     if (!fs.lstatSync(gitFile).isFile()) return;
-    const { O_WRONLY, O_TRUNC, O_NOFOLLOW } = fs.constants;
-    const file = fs.openSync(gitFile, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+    // Emptied only once open: Windows refuses O_TRUNC here, and to overwrite a hidden file, as
+    // git makes this one there.
+    const file = fs.openSync(gitFile, fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW);
     try {
+      fs.ftruncateSync(file);
       fs.writeSync(file, `gitdir: ${gitDir.split(path.sep).join('/')}\n`);
     } finally {
       fs.closeSync(file);
