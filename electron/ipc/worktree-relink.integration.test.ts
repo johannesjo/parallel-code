@@ -3,10 +3,30 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { breakGitFile, tempFolder, withGitPaths } from './merge-test-helpers.js';
 import { loadSandboxedWorktrees, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { relocateWorktrees } from './worktree-relink.js';
+
+/**
+ * While on, `git worktree repair` does what it did before Git 2.48 where it cannot write the
+ * `.git` file of the first worktree: it lists those it was given at their new places, and stops.
+ */
+const stopsAfterListing = vi.hoisted(() => ({ on: false }));
+
+vi.mock('./git-exec.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./git-exec.js')>();
+  const exec = ((cmd: string, args: string[], opts: { cwd: string }) => {
+    if (!stopsAfterListing.on || args[1] !== 'repair')
+      return (real.exec as unknown as (...a: unknown[]) => unknown)(cmd, args, opts);
+    for (const place of args.slice(2)) {
+      const gitDir = path.join(opts.cwd, '.git/worktrees', path.basename(place));
+      fs.writeFileSync(path.join(gitDir, 'gitdir'), `${place}/.git\n`);
+    }
+    return Promise.reject(new Error("fatal: could not open '.git' for writing"));
+  }) as unknown as typeof real.exec;
+  return { ...real, exec };
+});
 
 let base: string;
 let dir: string;
@@ -22,6 +42,7 @@ afterAll(() => {
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(base, 'case-'));
   loadSandboxedWorktrees(path.join(dir, 'journal.json'), null);
+  stopsAfterListing.on = false;
 });
 
 function git(cwd: string, ...args: string[]): string {
@@ -167,6 +188,39 @@ describe('relocateWorktrees', () => {
         host(`${old}/.worktrees/task/two`),
       ]),
     ).toEqual([null, `${moved}/.worktrees/task/two`]);
+  });
+
+  it('connects the worktrees that a Git before 2.48 lists but stops before', async () => {
+    const old = makeRepo('old', ['task/one', 'task/two']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    stopsAfterListing.on = true;
+
+    const found = await relocateWorktrees(moved, [
+      host(`${old}/.worktrees/task/one`),
+      host(`${old}/.worktrees/task/two`),
+    ]);
+
+    expect(found).toEqual([`${moved}/.worktrees/task/one`, `${moved}/.worktrees/task/two`]);
+    for (const task of ['task/one', 'task/two'])
+      expect(git(`${moved}/.worktrees/${task}`, 'branch', '--show-current')).toBe(task);
+    // Git itself has nothing left to correct.
+    expect(git(moved, 'worktree', 'repair')).toBe('');
+  });
+
+  it('writes no `.git` file through a link, which can lead out of the worktree', async () => {
+    const old = makeRepo('old', ['task/one']);
+    const moved = path.join(dir, 'moved');
+    fs.renameSync(old, moved);
+    const gitFile = path.join(moved, '.worktrees/task/one/.git');
+    const elsewhere = path.join(dir, 'elsewhere');
+    fs.renameSync(gitFile, elsewhere);
+    fs.symlinkSync(elsewhere, gitFile);
+    const before = fs.readFileSync(elsewhere, 'utf8');
+    stopsAfterListing.on = true;
+
+    expect(await relocateWorktrees(moved, [host(`${old}/.worktrees/task/one`)])).toEqual([null]);
+    expect(fs.readFileSync(elsewhere, 'utf8')).toBe(before);
   });
 
   it('refuses a folder of the same name that is no worktree', async () => {

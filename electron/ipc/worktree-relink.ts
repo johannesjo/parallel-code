@@ -87,17 +87,54 @@ function currentPlace(projectRoot: string, oldPath: string): string | null {
  * they get another try one by one. Not at once: git also writes into whatever is in the old
  * places of those it was not given.
  */
-async function reconnect(projectRoot: string, places: string[]): Promise<void> {
+async function reconnect(projectRoot: string, commonDir: string, places: string[]): Promise<void> {
+  if (await repair(projectRoot, places)) return;
+  if (places.length > 1) for (const place of places) await repair(projectRoot, [place]);
+  for (const place of places) finishRepair(commonDir, place);
+}
+
+/** Whether git could reconnect all of them. */
+async function repair(projectRoot: string, places: string[]): Promise<boolean> {
   try {
     await exec('git', ['worktree', 'repair', ...places], { cwd: projectRoot });
+    return true;
   } catch (err) {
     logWarn('git', 'could not reconnect every worktree of a moved project', {
       projectRoot,
       places,
       err: errMessage(err),
     });
-    if (places.length === 1) return;
-    for (const place of places) await reconnect(projectRoot, [place]);
+    return false;
+  }
+}
+
+/**
+ * Writes the `.git` file of a worktree that git already lists at `place`. Before Git 2.48,
+ * `git worktree repair` only lists those it is given; it writes the `.git` files of all
+ * worktrees after that, in one go that ends at the first it cannot write.
+ */
+function finishRepair(commonDir: string, place: string): void {
+  try {
+    const target = gitDirOf(place);
+    if (target === null || fs.existsSync(target)) return;
+    const gitDir = path.join(commonDir, 'worktrees', path.basename(target));
+    const listed = listedFolder(gitDir);
+    if (!listed || realOrResolved(listed) !== realOrResolved(place)) return;
+    const gitFile = path.join(place, '.git');
+    // A link can lead out of the worktree. O_NOFOLLOW closes the gap between this and the write.
+    if (!fs.lstatSync(gitFile).isFile()) return;
+    const { O_WRONLY, O_TRUNC, O_NOFOLLOW } = fs.constants;
+    const file = fs.openSync(gitFile, O_WRONLY | O_TRUNC | O_NOFOLLOW);
+    try {
+      fs.writeSync(file, `gitdir: ${gitDir.split(path.sep).join('/')}\n`);
+    } finally {
+      fs.closeSync(file);
+    }
+  } catch (err) {
+    logWarn('git', 'could not reconnect a worktree of a moved project', {
+      place,
+      err: errMessage(err),
+    });
   }
 }
 
@@ -153,7 +190,7 @@ export async function relocateWorktrees(
     commonDir,
     places.filter((place) => place !== null),
   );
-  if (lost.length > 0) await reconnect(projectRoot, lost);
+  if (lost.length > 0) await reconnect(projectRoot, commonDir, lost);
   return places.map((place, i) => {
     if (place === null || !belongsTo(commonDir, place)) return null;
     const { path: oldPath, docker } = worktrees[i];
