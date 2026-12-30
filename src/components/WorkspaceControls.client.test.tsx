@@ -7,17 +7,17 @@ import { WorkspaceControls } from './WorkspaceControls';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
 
-it('offers to widen the sidebar a narrow window narrows', () => {
+it('offers to show the sidebar a narrow window hides', () => {
   const host = document.body.appendChild(document.createElement('div'));
   const dispose = render(() => <WorkspaceControls />, host);
   const button = () => host.querySelector<HTMLButtonElement>('button[aria-label*="sidebar"]');
   const label = () => button()?.getAttribute('aria-label');
   try {
-    expect(label()).toContain('Narrow the sidebar');
+    expect(label()).toContain('Hide the sidebar');
     resizeWindow({ width: 1000 });
-    expect(label()).toContain('Widen the sidebar');
+    expect(label()).toContain('Show the sidebar');
     button()?.click();
-    expect(label()).toContain('Narrow the sidebar');
+    expect(label()).toContain('Hide the sidebar');
   } finally {
     dispose();
     host.remove();

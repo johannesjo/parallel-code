@@ -28,10 +28,10 @@
 /* Same clearances as the pills: workspace and window controls on Linux,
    the traffic lights on macOS. */
 .window-titlebar > .task-board-controls {
-  padding: 0 150px 0 280px;
+  padding: 0 150px 0 290px;
 }
 .mac-titlebar-spacer > .task-board-controls {
-  padding: 0 24px 0 320px;
+  padding: 0 24px 0 344px;
 }
 /* A sibling overlay, not a child, of the drag region: carve each control out
    so the drag region does not swallow its clicks. */

@@ -16,6 +16,7 @@ import { openVisualizationsStopped, toggleVisualizations } from '../store/visual
 import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';
 import { FeatureHint } from './FeatureHint';
 import { IconButton } from './IconButton';
+import { NeedsYouButton } from './NeedsYouButton';
 import { ToggleButton, ToggleGroup } from './ToggleGroup';
 import { UpdateButton } from './UpdateButton';
 
@@ -140,7 +141,7 @@ export function WorkspaceControls() {
           <ChevronLeftAltIcon style={{ transform: sidebarOpen() ? undefined : 'rotate(180deg)' }} />
         }
         onClick={() => toggleSidebar()}
-        title={`${sidebarOpen() ? 'Narrow' : 'Widen'} the sidebar (${mod}+B)`}
+        title={`${sidebarOpen() ? 'Hide' : 'Show'} the sidebar (${mod}+B)`}
       />
       <IconButton
         icon={<GearIcon />}
@@ -158,6 +159,8 @@ export function WorkspaceControls() {
         title="Visualizations: live map of your agents’ work (Shift-click to open without running the page)"
       />
       <UpdateButton />
+      {/* Last, so that it comes and goes without moving another control. */}
+      <NeedsYouButton />
     </div>
   );
 }
