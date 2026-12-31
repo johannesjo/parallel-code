@@ -207,17 +207,18 @@ function parseLcov(
       continue;
     }
 
-    if (line.startsWith('FN:')) {
-      const [, functionName = ''] = line.slice(3).split(',');
-      if (functionName) counts.functionsFound.add(functionName);
+    // LCOV 2 adds an optional end line: FN:<start>[,<end>],<name>. Names can contain commas.
+    const declared = /^FN:\d+,(?:\d+,)?(.+)$/.exec(line);
+    if (declared) {
+      counts.functionsFound.add(declared[1]);
       continue;
     }
 
-    if (line.startsWith('FNDA:')) {
-      const [hitsRaw, functionName = ''] = line.slice(5).split(',');
-      const hits = Number(hitsRaw);
-      if (functionName) counts.functionsFound.add(functionName);
-      if (functionName && Number.isFinite(hits) && hits > 0) counts.functionsHit.add(functionName);
+    // LCOV 2.2 replaced FN and FNDA with FNL (lines) and FNA:<index>,<hits>,<name>.
+    const called = /^(?:FNDA:|FNA:\d+,)(\d+),(.+)$/.exec(line);
+    if (called) {
+      counts.functionsFound.add(called[2]);
+      if (Number(called[1]) > 0) counts.functionsHit.add(called[2]);
       continue;
     }
 

@@ -123,6 +123,37 @@ describe('readCoverageSummary', () => {
     expect(summary?.files['src/lib/file.ts']?.branches.total).toBe(2);
   });
 
+  it.each([
+    ['fn', ['FN:1,add', 'FN:5,sub', 'FNDA:1,add', 'FNDA:0,sub']],
+    ['fn-end', ['FN:1,3,add', 'FNDA:1,add', 'FN:5,7,sub', 'FNDA:0,sub']],
+    ['fna', ['FNL:0,1,3', 'FNA:0,1,add', 'FNL:1,5,7', 'FNA:1,0,sub']],
+    [
+      'commas',
+      [
+        'FN:1,add(int, int)',
+        'FN:5,add(int, long)',
+        'FNDA:1,add(int, int)',
+        'FNDA:0,add(int, long)',
+      ],
+    ],
+  ])('counts each LCOV function once: %s', async (name, records) => {
+    mockNoNestedCoverageDir();
+    mockFileExists('/repo/src/math.c');
+    vi.mocked(fs.promises.readFile).mockResolvedValue(
+      ['TN:', 'SF:/repo/src/math.c', ...records, 'end_of_record'].join('\n'),
+    );
+    vi.mocked(fs.promises.stat).mockResolvedValue(reportStat('2026-04-22T15:05:00.000Z'));
+
+    const summary = await readCoverageSummary('/repo', `coverage/${name}.info`);
+
+    expect(summary?.files['src/math.c']?.functions).toEqual({
+      total: 2,
+      covered: 1,
+      skipped: 0,
+      pct: 50,
+    });
+  });
+
   it('discovers nested coverage outputs under coverage/* automatically', async () => {
     mockFileExists('/repo/src/lib/file.ts');
     const nestedEntries = [
