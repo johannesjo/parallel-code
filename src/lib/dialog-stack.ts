@@ -116,6 +116,17 @@ export function closeShownDialogs(): boolean {
 const CURRENT_VIEW_BUTTONS =
   '.workspace-controls [aria-pressed="true"], .focus-mode-task-indicator[aria-current], .task-board-controls';
 
+/** Clicks that asked for the view under something that filled the window. */
+const clicksForCoveredView = new WeakSet<Event>();
+
+/**
+ * True when the click was spent on going back to the view something covered, whether that left
+ * or stayed for work it holds. The button it lands on must not also act on that view.
+ */
+export function wasForCoveredView(click: Event): boolean {
+  return clicksForCoveredView.has(click);
+}
+
 /**
  * For something that fills the window below the title bar: calls `leave` when the user goes to
  * a view from there, or back to the one it covers.
@@ -126,7 +137,9 @@ export function useViewWanted(filling: () => boolean, leave: () => void): void {
     if (!filling()) return;
     createEffect(on(view, leave, { defer: true }));
     const onClick = (e: MouseEvent) => {
-      if (e.target instanceof Element && e.target.closest(CURRENT_VIEW_BUTTONS)) leave();
+      if (!(e.target instanceof Element && e.target.closest(CURRENT_VIEW_BUTTONS))) return;
+      clicksForCoveredView.add(e);
+      leave();
     };
     document.addEventListener('click', onClick, true);
     onCleanup(() => document.removeEventListener('click', onClick, true));

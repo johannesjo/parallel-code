@@ -16,7 +16,7 @@ export function ToggleGroup(props: { label: string; children: JSX.Element }) {
 interface ToggleButtonProps {
   pressed: boolean;
   title: string;
-  onClick: () => void;
+  onClick: (event: MouseEvent) => void;
   disabled?: boolean;
   /** Names an icon-only button; text buttons are named by their text. */
   label?: string;
@@ -37,7 +37,7 @@ export function ToggleButton(props: ToggleButtonProps) {
       onClick={(event) => {
         // The title bar treats clicks on its background as window drags.
         event.stopPropagation();
-        props.onClick();
+        props.onClick(event);
       }}
     >
       {props.children}

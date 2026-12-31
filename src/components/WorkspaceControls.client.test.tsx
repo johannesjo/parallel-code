@@ -1,8 +1,11 @@
+import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useViewWanted } from '../lib/dialog-stack';
 import { setStore, store } from '../store/core';
 import { resizeWindow } from '../store/test-helpers';
 import { takeVisualizationsStopped } from '../store/visualizations';
+import { Dialog } from './Dialog';
 import { WorkspaceControls } from './WorkspaceControls';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
@@ -75,5 +78,88 @@ describe('WorkspaceControls visualizations button', () => {
     button()?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
     expect(store.showVisualizations).toBe(true);
     expect(takeVisualizationsStopped()).toBe(true);
+  });
+});
+
+describe('WorkspaceControls board button', () => {
+  let host: HTMLDivElement;
+  let dispose: () => void = () => undefined;
+
+  const boardButton = (): HTMLButtonElement => {
+    const button = host.querySelector<HTMLButtonElement>('[aria-label^="Board:"]');
+    if (!button) throw new Error('missing board button');
+    return button;
+  };
+
+  beforeEach(() => {
+    setStore('boardView', true);
+    setStore('boardPeek', true);
+    setStore('showNewTaskPanel', false);
+    setStore('githubIssuesProjectId', null);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    dispose = render(() => <WorkspaceControls />, host);
+  });
+
+  afterEach(() => {
+    dispose();
+    host.remove();
+  });
+
+  it('closes the task open beside the board, keeping the board', () => {
+    boardButton().click();
+    expect(store.boardPeek).toBe(false);
+    expect(store.boardView).toBe(true);
+  });
+
+  it('leaves a draft beside the board to its own Cancel', () => {
+    setStore('showNewTaskPanel', true);
+    boardButton().click();
+    expect(store.boardPeek).toBe(true);
+    expect(store.boardView).toBe(true);
+  });
+
+  describe('with the side panel covered', () => {
+    let uncover: () => void = () => undefined;
+    const leave = vi.fn(() => uncover());
+
+    const cover = (component: () => JSX.Element) => {
+      leave.mockClear();
+      uncover = render(component, host.appendChild(document.createElement('div')));
+    };
+
+    const Viewer = (props: { holdsWork?: boolean }) => (
+      <Dialog open fullWindow closeOnBackdrop={!props.holdsWork} onClose={leave}>
+        changes
+      </Dialog>
+    );
+
+    const FullscreenCanvas = () => {
+      useViewWanted(() => true, leave);
+      return null;
+    };
+
+    afterEach(() => uncover());
+
+    it.each([
+      ['a viewer', () => <Viewer />],
+      ['a fullscreen canvas', () => <FullscreenCanvas />],
+    ])('leaves %s first and closes the panel with the next press', (_name, component) => {
+      cover(component);
+      boardButton().click();
+      expect(leave).toHaveBeenCalledOnce();
+      expect(store.boardPeek).toBe(true);
+
+      boardButton().click();
+      expect(leave).toHaveBeenCalledOnce();
+      expect(store.boardPeek).toBe(false);
+    });
+
+    it('keeps the panel while the viewer stays for work it holds', () => {
+      cover(() => <Viewer holdsWork />);
+      boardButton().click();
+      expect(leave).not.toHaveBeenCalled();
+      expect(store.boardPeek).toBe(true);
+    });
   });
 });
